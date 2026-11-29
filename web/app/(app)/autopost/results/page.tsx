@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { AutopostNav } from '@/components/AutopostNav';
 import { LeadPostCard } from '@/components/LeadPostCard';
-import { leadResultsSummary, leadsByPosition, topLeadPosts } from '@/lib/repo';
+import { captionTestResults, leadResultsSummary, leadsByPosition, topLeadPosts } from '@/lib/repo';
+import type { CaptionTestRow } from '@/lib/repo';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Progress } from '@/components/ui/progress';
@@ -32,6 +33,49 @@ function Stat({ label, value, sub }: { label: string; value: string | number; su
   );
 }
 
+function perPost(total: number, posts: number): string {
+  return posts ? (total / posts).toFixed(1) : '-';
+}
+
+// ทดลองโพสต์รูปอย่างเดียว แคปชันในคอมเมนต์ (29 พ.ย. 2569) — เทียบกับโพสต์แบบเดิมช่วงเดียวกัน
+function CaptionTestCard({ since, rows }: { since: string; rows: CaptionTestRow[] }) {
+  const sinceLabel = new Date(since).toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>ทดลองโพสต์รูปอย่างเดียว</CardTitle>
+        <CardDescription>ตั้งแต่ {sinceLabel} · นับเฉพาะโพสต์ที่ขึ้นกลุ่มแล้ว · คอมเมนต์ไม่นับแคปชันที่เราคอมเมนต์เอง</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>แบบโพสต์</TableHead>
+              <TableHead className="text-right">โพสต์</TableHead>
+              <TableHead className="text-right">ไลก์ต่อโพสต์</TableHead>
+              <TableHead className="text-right">คอมเมนต์ต่อโพสต์</TableHead>
+              <TableHead className="text-right">ฝากเบอร์ต่อโพสต์</TableHead>
+              <TableHead className="text-right">คอมเมนต์แคปชันแล้ว</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={String(r.image_only)}>
+                <TableCell className="font-medium">{r.image_only ? 'รูปอย่างเดียว แคปชันในคอมเมนต์' : 'แบบเดิม แคปชันในโพสต์'}</TableCell>
+                <TableCell className="text-right tabular-nums">{r.posts}</TableCell>
+                <TableCell className="text-right tabular-nums">{perPost(r.reactions, r.posts)} <span className="text-muted-foreground">(รวม {r.reactions})</span></TableCell>
+                <TableCell className="text-right tabular-nums">{perPost(r.comments, r.posts)} <span className="text-muted-foreground">(รวม {r.comments})</span></TableCell>
+                <TableCell className="text-right tabular-nums">{perPost(r.phones, r.posts)} <span className="text-muted-foreground">(รวม {r.phones})</span></TableCell>
+                <TableCell className="text-right tabular-nums">{r.image_only ? `${r.commented}/${r.posts}` : '-'}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default async function AutopostResultsPage(
   props: {
     searchParams?: Promise<{ days?: string }>;
@@ -41,10 +85,11 @@ export default async function AutopostResultsPage(
   const rangeKey = searchParams?.days && RANGES.some((r) => r.key === searchParams.days) ? searchParams.days : 'all';
   const range = RANGES.find((r) => r.key === rangeKey)!;
 
-  const [summary, byPosition, posts] = await Promise.all([
+  const [summary, byPosition, posts, captionTest] = await Promise.all([
     leadResultsSummary(),
     leadsByPosition(10),
     topLeadPosts({ days: range.days, limit: 80 }),
+    captionTestResults(),
   ]);
 
   const maxLeads = byPosition.length ? Math.max(...byPosition.map((p) => p.leads)) : 0;
@@ -59,6 +104,8 @@ export default async function AutopostResultsPage(
       </div>
 
       <AutopostNav />
+
+      {captionTest && <CaptionTestCard since={captionTest.since} rows={captionTest.rows} />}
 
       {!summary ? (
         <Empty className="border">

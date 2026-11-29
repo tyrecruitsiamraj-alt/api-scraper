@@ -18,6 +18,8 @@ export interface PostLogData {
   user_id?: string;
   job_id?: string;
   group_id?: string;
+  /** โพสต์รูปอย่างเดียว: แคปชันที่จะคอมเมนต์ใต้โพสต์ (server/caption-comment.js) */
+  caption_comment?: string;
 }
 
 /**

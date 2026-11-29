@@ -3,6 +3,13 @@ import type { APIRequestContext } from '@playwright/test';
 import type { PostItem } from '../types/config';
 import { capturePostFailureArtifacts } from './capturePostFailureArtifacts';
 import { varyCaptionForGroup } from './captionVariation';
+import { commentCaptionOnPost } from './commentCaption';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const captionComment = require('../../server/caption-comment') as {
+  splitCaption: (o: { enabled: boolean; imageAttached: boolean; caption: string }) => { postText: string; commentText: string };
+  latestCaptionPost: (db: unknown, m: { userId?: string; groupId: string; jobId?: string | null }) => Promise<{ id: string; post_link: string | null; post_status: string | null } | null>;
+  markCaptionComment: (db: unknown, where: { postLogId?: string }, r: { posted: boolean; note: string | null }) => Promise<void>;
+};
 import {
   humanBrowsePage,
   humanClick,
@@ -45,6 +52,10 @@ export interface PostToGroupOptions {
   membership?: { state: MembershipState; message: string | null; visitor?: boolean };
   /** Facebook ไม่รับโพสต์หลังกดปุ่ม — ข้อความที่ Facebook แสดง (postAll ใช้เขียน log) */
   postError?: string;
+  /** บัญชีทดลอง "โพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชัน" (server/caption-comment.js) */
+  captionToComment?: boolean;
+  /** ผล: โพสต์รอบนี้เป็นแบบรูปอย่างเดียว + คอมเมนต์แคปชันแล้วหรือยัง (postAll ใช้เขียน log) */
+  captionComment?: { mode: 'image_only'; commented: boolean; note: string | null };
 }
 
 /** ทำให้ชื่อกลุ่มที่อ่านจากหน้าเว็บเป็นข้อความเดียวสม่ำเสมอ (ใช้วิเคราะห์ย้อนหลังได้) */
@@ -375,10 +386,46 @@ async function uploadImageToComposer(
     const ok = await preview.waitFor({ state: 'visible', timeout: 15000 }).then(() => true).catch(() => false);
     await page.waitForTimeout(1200);
     console.log(ok ? `🖼️ [${userLabel}] แนบรูปแล้ว` : `🖼️ [${userLabel}] อัปโหลดรูป (ไม่พบ preview ชัด — ไปต่อ)`);
-    return true;
+    // คืนว่าเห็นรูปใน dialog จริงไหม — โพสต์รูปอย่างเดียวต้องเห็นรูปก่อน ไม่งั้นโพสต์แบบมีแคปชันตามเดิม
+    return ok;
   } catch (e) {
     console.log(`⚠️ [${userLabel}] แนบรูปไม่สำเร็จ: ${(e as Error).message} — โพสต์เป็นข้อความล้วน`);
     return false;
+  }
+}
+
+/**
+ * โพสต์รูปอย่างเดียวเสร็จ: ถ้าโพสต์ขึ้นกลุ่มแล้ว (อนุมัติแล้ว + มีลิงก์) เปิดโพสต์แล้วคอมเมนต์แคปชันทันที
+ * โพสต์รออนุมัติ/หาลิงก์ไม่เจอ = รอบเก็บคอมเมนต์เป็นคนคอมเมนต์ให้เมื่อโพสต์ขึ้นแล้ว
+ */
+async function commentCaptionRightAway(
+  page: Page,
+  options: PostToGroupOptions,
+  gID: string,
+  commentText: string,
+  userLabel: string
+): Promise<{ mode: 'image_only'; commented: boolean; note: string | null }> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const db = require('../../server/db');
+    const row = await captionComment.latestCaptionPost(db, {
+      userId: options.userId,
+      groupId: options.groupId || gID,
+      jobId: options.jobId ?? null,
+    });
+    if (!row) return { mode: 'image_only', commented: false, note: 'ไม่เจอแถวบันทึกโพสต์ — รอบเก็บคอมเมนต์จะลองให้' };
+    if (!row.post_link || row.post_status !== 'อนุมัติเเล้ว') {
+      return { mode: 'image_only', commented: false, note: 'โพสต์ยังไม่ขึ้นกลุ่ม — คอมเมนต์แคปชันในรอบเก็บคอมเมนต์' };
+    }
+    await humanPause(page, 4000, 9000);
+    await page.goto(row.post_link, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForTimeout(3500);
+    await dismissCommonFacebookPopups(page);
+    const r = await commentCaptionOnPost(page, commentText, userLabel);
+    await captionComment.markCaptionComment(db, { postLogId: row.id }, r);
+    return { mode: 'image_only', commented: r.posted, note: r.note };
+  } catch (e) {
+    return { mode: 'image_only', commented: false, note: `คอมเมนต์แคปชันไม่สำเร็จ: ${String((e as Error).message).slice(0, 160)}` };
   }
 }
 
@@ -556,8 +603,9 @@ export async function postToGroup(
     await page.waitForTimeout(200);
 
     /** แนบรูปก่อนพิมพ์ caption (การพิมพ์จะโฟกัส composer ใหม่อยู่แล้ว) */
+    let imageAttached = false;
     if (postItem.imagePath) {
-      await uploadImageToComposer(page, composerDialog, postItem.imagePath, userLabel);
+      imageAttached = await uploadImageToComposer(page, composerDialog, postItem.imagePath, userLabel);
     }
 
     let fullCaption = postItem.caption || '';
@@ -572,6 +620,16 @@ export async function postToGroup(
     }
 
     fullCaption = varyCaptionForGroup(fullCaption, gID, normalizeGroupName(groupName));
+
+    // บัญชีทดลอง (29 พ.ย. 2569): โพสต์แค่รูป แคปชันไปคอมเมนต์ใต้โพสต์ · แนบรูปไม่ได้/ไม่มีแคปชัน = โพสต์แบบเดิม
+    const split = captionComment.splitCaption({ enabled: Boolean(options.captionToComment), imageAttached, caption: fullCaption });
+    const commentText = split.commentText;
+    if (commentText) {
+      fullCaption = split.postText;
+      console.log(`🖼️ [${userLabel}] โพสต์รูปอย่างเดียว แคปชันจะไปอยู่ในคอมเมนต์`);
+    } else if (options.captionToComment) {
+      console.log(`📝 [${userLabel}] ${imageAttached ? 'งานนี้ไม่มีแคปชัน' : 'แนบรูปไม่สำเร็จ'} — โพสต์แบบมีแคปชันตามเดิม`);
+    }
 
     await focusComposerSafely(page, composerDialog, captionEditor, userLabel);
     // คัดลอกแล้ววางแบบคน (10 พ.ย. 2569) — วางไม่ได้หรือวางแล้วไม่ตรง ค่อยพิมพ์ทีละบรรทัดแบบเดิม
@@ -665,6 +723,7 @@ export async function postToGroup(
               userId: options.userId,
               jobId: options.jobId,
               groupId: options.groupId || gID,
+              captionComment: commentText || undefined,
             }
           : undefined;
       try {
@@ -679,6 +738,7 @@ export async function postToGroup(
           `⚠️ [${userLabel}] ${(e as Error).message} — ข้ามไปกลุ่มถัดไป (โพสต์บน Facebook น่าจะสำเร็จแล้ว)`
         );
       }
+      if (commentText) options.captionComment = await commentCaptionRightAway(page, options, gID, commentText, userLabel);
       return true;
     }
 

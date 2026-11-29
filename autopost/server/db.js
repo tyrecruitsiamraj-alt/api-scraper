@@ -1202,6 +1202,10 @@ async function createPostLog(data) {
       data.customer_phone || null,
     ]
   );
+  // โพสต์รูปอย่างเดียว: แคปชันรอคอมเมนต์ใต้โพสต์ (server/caption-comment.js · คอลัมน์สร้างก่อนเปิดใช้)
+  if (data.caption_comment && String(data.caption_comment).trim()) {
+    await query(`UPDATE post_logs SET caption_comment = $2 WHERE id = $1`, [id, String(data.caption_comment)]);
+  }
   return id;
 }
 

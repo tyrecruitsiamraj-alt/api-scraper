@@ -55,6 +55,7 @@ import {
   queueTask,
   setConnectorEnabled,
   setFbAccountWorker,
+  setFbCaptionInComment,
   setProviderCap,
   setFacebookDailyCapForAll,
   setTaskEnabled,
@@ -1247,6 +1248,15 @@ export async function rejectContentAction(formData: FormData) {
 }
 
 /** ผูก/ปลดบัญชี FB กับเครื่อง (pin — บัญชีวิ่งเครื่องเดิมเสมอ กันสลับ IP โดยไม่ใช้ proxy). */
+/** บัญชีทดลอง: โพสต์รูปอย่างเดียว แคปชันไปอยู่ในคอมเมนต์ใต้โพสต์ (เปิด/ปิดรายบัญชี) */
+export async function setCaptionInCommentAction(formData: FormData) {
+  await requireSession();
+  const id = String(formData.get('accountId') ?? '').trim();
+  if (!id) throw new Error('ไม่พบบัญชี');
+  await setFbCaptionInComment(id, formData.get('on') === 'true');
+  revalidatePath('/settings/connectors');
+}
+
 export async function setAccountWorkerAction(formData: FormData) {
   await requireSession();
   const id = String(formData.get('accountId') ?? '').trim();

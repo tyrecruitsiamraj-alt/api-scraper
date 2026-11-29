@@ -595,6 +595,8 @@ export type UnifiedConnectorRow = {
   needs_verification: boolean | null;
   /** Facebook: เครื่องที่ผูกไว้ยังส่งสัญญาณอยู่ — null = ไม่เกี่ยว (บัญชีค้นหา) */
   worker_online: boolean | null;
+  /** Facebook: ทดลองโพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชันใต้โพสต์ (29 พ.ย. 2569) */
+  caption_in_comment: boolean | null;
 };
 
 /** คอลัมน์จังหวัดของบัญชี (runtime ALTER เหมือน department) */
@@ -626,6 +628,7 @@ export async function listAllConnectors() {
             NULLIF(to_jsonb(connectors)->>'department', '') AS department,
             NULLIF(to_jsonb(connectors)->>'province', '') AS province,
             NULL::boolean AS needs_verification,
+            NULL::boolean AS caption_in_comment,
             NULL::boolean AS worker_online
        FROM connectors WHERE ${NOT_DELETED}`,
   );
@@ -662,7 +665,8 @@ export async function listAllConnectors() {
               EXISTS (
                 SELECT 1 FROM ${AP}.workers w
                  WHERE w.name = u.preferred_worker AND w.last_seen > now() - interval '2 minutes'
-              ) AS worker_online
+              ) AS worker_online,
+              COALESCE((to_jsonb(u)->>'caption_in_comment')::boolean, false) AS caption_in_comment
          FROM ${AP}.users u`,
     );
     // เพดานที่โพสต์ได้จริงวันนี้ — นิยามเดียวกับ worker/หน้าโควต้า (ค่าตั้งดิบ 4 แต่บัญชีใหม่ได้จริง 2)
@@ -694,7 +698,8 @@ export async function listAllConnectors() {
                 NULLIF(to_jsonb(u)->>'department', '') AS department,
                 NULLIF(to_jsonb(u)->>'province', '') AS province,
                 NULL::boolean AS needs_verification,
-                NULL::boolean AS worker_online
+                NULL::boolean AS worker_online,
+                false AS caption_in_comment
            FROM ${AP}.users u`,
       );
     } catch {
@@ -1167,6 +1172,75 @@ export async function knownWorkerNames(): Promise<string[]> {
 }
 
 /** ตั้ง/ล้าง pin ของบัญชี (worker ว่าง = ปลด pin ให้เครื่องไหนก็หยิบได้). */
+/**
+ * ทดลองโพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชันใต้โพสต์ (autopost/server/caption-comment.js · 29 พ.ย. 2569)
+ * คอลัมน์สร้างครั้งแรกที่กดเปิด — รอล็อกไม่เกิน 3 วิ (ตาราง users เครื่องโพสต์อ่านอยู่)
+ */
+export type CaptionTestRow = {
+  /** true = โพสต์รูปอย่างเดียว แคปชันในคอมเมนต์ · false = โพสต์แบบเดิมในช่วงเดียวกัน */
+  image_only: boolean;
+  posts: number;
+  commented: number;
+  reactions: number;
+  comments: number;
+  phones: number;
+};
+
+/**
+ * เทียบผลทดลองโพสต์รูปอย่างเดียว กับโพสต์แบบเดิมในช่วงเดียวกัน (ตั้งแต่โพสต์ทดลองแรก) · นับเฉพาะโพสต์ที่ขึ้นกลุ่มแล้ว
+ * คอมเมนต์ = คอมเมนต์ของคนอื่นที่เก็บได้ (ไม่นับแคปชันที่เราคอมเมนต์เอง) · ยังไม่เริ่มทดลอง = null
+ */
+export async function captionTestResults(): Promise<{ since: string; rows: CaptionTestRow[] } | null> {
+  try {
+    const [start] = await q<{ since: string | null }>(
+      `SELECT min(created_at) AS since FROM ${AP}.post_logs WHERE caption_comment IS NOT NULL`,
+    );
+    if (!start?.since) return null;
+    const rows = await q<CaptionTestRow>(
+      `WITH p AS (
+         SELECT pl.id, (pl.caption_comment IS NOT NULL) AS image_only, (pl.caption_commented_at IS NOT NULL) AS commented,
+                COALESCE(pl.reactions, 0) AS reactions
+           FROM ${AP}.post_logs pl
+          WHERE pl.created_at >= $1 AND pl.post_status = 'อนุมัติเเล้ว'
+       )
+       SELECT p.image_only, count(*)::int AS posts, count(*) FILTER (WHERE p.commented)::int AS commented,
+              COALESCE(sum(p.reactions), 0)::int AS reactions, COALESCE(sum(cl.n), 0)::int AS comments,
+              COALESCE(sum(cl.phones), 0)::int AS phones
+         FROM p
+         LEFT JOIN LATERAL (
+           SELECT count(*)::int AS n, count(*) FILTER (WHERE c.phone IS NOT NULL)::int AS phones
+             FROM ${AP}.comment_leads c WHERE c.post_log_id = p.id
+         ) cl ON true
+        GROUP BY p.image_only`,
+      [start.since],
+    );
+    const pick = (flag: boolean): CaptionTestRow =>
+      rows.find((r) => r.image_only === flag) ?? { image_only: flag, posts: 0, commented: 0, reactions: 0, comments: 0, phones: 0 };
+    return { since: start.since, rows: [pick(true), pick(false)] };
+  } catch {
+    return null; // ยังไม่มีคอลัมน์ = ยังไม่เคยเปิดทดลอง
+  }
+}
+
+export async function setFbCaptionInComment(id: string, on: boolean): Promise<void> {
+  const client = await pool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL lock_timeout = '3s'`);
+    await client.query(`ALTER TABLE ${AP}.users ADD COLUMN IF NOT EXISTS caption_in_comment BOOLEAN NOT NULL DEFAULT false`);
+    await client.query(`ALTER TABLE ${AP}.post_logs ADD COLUMN IF NOT EXISTS caption_comment TEXT`);
+    await client.query(`ALTER TABLE ${AP}.post_logs ADD COLUMN IF NOT EXISTS caption_commented_at TIMESTAMPTZ`);
+    await client.query(`ALTER TABLE ${AP}.post_logs ADD COLUMN IF NOT EXISTS caption_comment_error TEXT`);
+    await client.query(`UPDATE ${AP}.users SET caption_in_comment = $2, updated_at = now() WHERE id = $1`, [id, on]);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
 export async function setFbAccountWorker(id: string, worker: string | null) {
   await q(`ALTER TABLE ${AP}.users ADD COLUMN IF NOT EXISTS preferred_worker VARCHAR(255)`);
   await q(`UPDATE ${AP}.users SET preferred_worker = $2, updated_at = now() WHERE id = $1`, [

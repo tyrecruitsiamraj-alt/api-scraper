@@ -34,6 +34,13 @@ const { captionForGroup } = require('../server/group-apply-link') as {
   ) => { caption: string; apply_link: string | null; replaced: boolean };
 };
 
+/** โพสต์รูปอย่างเดียวแล้วคอมเมนต์แคปชัน — ทดลองทีละบัญชี (server/caption-comment.js · 29 พ.ย. 2569) */
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const captionCommentLib = require('../server/caption-comment') as {
+  captionInCommentOn: (user: unknown) => boolean;
+  ensureCaptionCommentColumns: (db: unknown) => Promise<boolean>;
+};
+
 const DEFAULT_SHEET_URL =
   process.env.DEFAULT_SHEET_URL ||
   'https://script.google.com/macros/s/AKfycbzqB97xnjUC7QZwTq2QnXUI372lxsO9acZTVxXJ3HF9G-T71h-HqccaNyMR6E612MYQ/exec';
@@ -309,6 +316,24 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
     /** โควต้ากดเข้าร่วมกลุ่มที่ยังไม่ได้เป็นสมาชิก ต่อบัญชีต่อรอบ (AUTO_JOIN_MAX_PER_RUN, 0 = ปิด) */
     const joinBudget = { used: 0, max: maxJoinsPerRun() };
 
+    /** บัญชีทดลองแคปชันในคอมเมนต์: ต้องเขียนฐานตรงได้ (เก็บแคปชันที่รอคอมเมนต์) ไม่งั้นโพสต์แบบเดิม */
+    let captionToComment = false;
+    if (captionCommentLib.captionInCommentOn(user)) {
+      try {
+        if (!process.env.DATABASE_URL) throw new Error('เครื่องนี้ไม่ได้ต่อฐานข้อมูลตรง');
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        await captionCommentLib.ensureCaptionCommentColumns(require('../server/db'));
+        captionToComment = true;
+        await runLog({ level: 'info', message: 'บัญชีนี้ทดลองโพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชันใต้โพสต์', user_id: user.id, meta: { kind: 'caption_in_comment' } });
+      } catch (e) {
+        await runLog({
+          level: 'warn',
+          message: `เปิดทดลองแคปชันในคอมเมนต์ไว้ แต่รอบนี้โพสต์แบบเดิม: ${String((e as Error).message).slice(0, 160)}`,
+          user_id: user.id,
+        });
+      }
+    }
+
     /** circuit breaker: fail ติดกันหลายกลุ่ม = สัญญาณบัญชีโดนจำกัด — หยุดก่อนจะเผาบัญชี */
     let failStreak = 0;
     let lastJobId: string | null = null;
@@ -379,6 +404,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
       });
 
       let posted = false;
+      let captionResult: { mode: 'image_only'; commented: boolean; note: string | null } | undefined;
       let membership: { state: string; message: string | null; visitor?: boolean } | undefined;
       let postError: string | undefined;
       const maxAttempts = 2;
@@ -398,8 +424,10 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
           jobId: item.job_id,
           groupId: gID,
           joinBudget,
+          captionToComment,
         };
         posted = await postToGroup(activePage, request, postItem, gID, postOpts);
+        captionResult = postOpts.captionComment ?? captionResult;
         membership = postOpts.membership ?? membership;
         postError = postOpts.postError;
         if (membership?.state === 'joined') {
@@ -431,11 +459,14 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         failStreak = 0;
         await runLog({
           level: 'success',
-          message: `โพสต์สำเร็จ: ${job.title} → กลุ่ม ${gID}`,
+          message: `โพสต์สำเร็จ: ${job.title} → กลุ่ม ${gID}${
+            captionResult ? (captionResult.commented ? ' · รูปอย่างเดียว คอมเมนต์แคปชันแล้ว' : ` · รูปอย่างเดียว ${captionResult.note ?? 'แคปชันรอคอมเมนต์'}`) : ''
+          }`,
           assignment_id: item.assignment_id,
           user_id: user.id,
           job_id: item.job_id,
           group_id: gID,
+          ...(captionResult ? { meta: { kind: 'caption_in_comment', commented: captionResult.commented, note: captionResult.note } } : {}),
         });
       } else {
         // ข้ามเพราะยังไม่ได้เป็นสมาชิก ไม่ใช่สัญญาณบัญชีโดนจำกัด — ไม่นับ circuit breaker

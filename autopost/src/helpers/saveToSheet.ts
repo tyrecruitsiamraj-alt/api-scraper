@@ -156,6 +156,8 @@ export interface SaveToSheetOptions {
   jobId?: string;
   groupId?: string;
   customerPhone?: string;
+  /** โพสต์รูปอย่างเดียว: แคปชันที่จะคอมเมนต์ใต้โพสต์ — เก็บลงแถว post_logs */
+  captionComment?: string;
 }
 
 async function pushPostRecord(
@@ -207,6 +209,7 @@ async function pushPostRecord(
       user_id: postLogOpts.userId,
       job_id: postLogOpts.jobId,
       group_id: postLogOpts.groupId,
+      caption_comment: postLogOpts.captionComment,
     });
   }
 }
@@ -463,6 +466,7 @@ export async function saveToSheet(
         user_id: postLogOpts.userId,
         job_id: postLogOpts.jobId,
         group_id: postLogOpts.groupId || gID,
+        caption_comment: postLogOpts.captionComment,
       });
     }
   } catch (err) {

@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import Link from 'next/link';
-import { deleteConnectorAction, deleteFacebookAccountAction, returnToPostingAction, setAccountProvinceAction, setAccountWorkerAction, toggleConnectorAction } from '@/lib/actions';
+import { deleteConnectorAction, deleteFacebookAccountAction, returnToPostingAction, setAccountProvinceAction, setAccountWorkerAction, setCaptionInCommentAction, toggleConnectorAction } from '@/lib/actions';
 import { isRetiredReason } from '../../../../../autopost/server/fb-limit-pause.js';
 import { knownWorkerNames, listAllConnectors } from '@/lib/repo';
 import type { UnifiedConnectorRow } from '@/lib/repo';
@@ -184,6 +184,7 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                           {paused && c.pause_reason ? ` · ${c.pause_reason}` : ''}
                           {c.platform === 'facebook' && ` · เครื่องประจำ: ${c.preferred_worker || 'ยังไม่ได้เลือก'}${c.preferred_worker && c.worker_online === false ? ' (ออฟไลน์)' : ''}`}
                           {c.platform === 'facebook' && ` · โพสต์ ${c.group_ids.length} กลุ่ม`}
+                          {c.platform === 'facebook' && c.caption_in_comment && ' · โพสต์รูปอย่างเดียว แคปชันอยู่ในคอมเมนต์'}
                           {` · ${c.province || 'ยังไม่ระบุจังหวัด'}`}
                         </ItemDescription>
                       </ItemContent>
@@ -234,6 +235,13 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                                 aria-label={`เครื่องสำหรับ ${c.label}`}
                               />
                               <Button variant="secondary" size="sm" type="submit">บันทึกเครื่อง</Button>
+                            </form>
+                            <form action={setCaptionInCommentAction}>
+                              <input type="hidden" name="accountId" value={id} />
+                              <input type="hidden" name="on" value={(!c.caption_in_comment).toString()} />
+                              <Button variant="outline" size="sm" type="submit">
+                                {c.caption_in_comment ? 'กลับไปใส่แคปชันในโพสต์' : 'แคปชันไปไว้ในคอมเมนต์'}
+                              </Button>
                             </form>
                             {retired && (
                               <form action={returnToPostingAction}>

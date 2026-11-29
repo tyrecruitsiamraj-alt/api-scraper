@@ -16,6 +16,7 @@ import {
   findMyPostLink,
 } from '../src/helpers';
 import { readContentTab } from '../src/helpers/contentTabs';
+import { commentCaptionOnPost } from '../src/helpers/commentCaption';
 import type { ContentTabRead } from '../src/helpers/contentTabs';
 import type { Page } from '@playwright/test';
 
@@ -23,6 +24,7 @@ import type { Page } from '@playwright/test';
 // ผู้สนใจจากคอมเมนต์: เขียนลง DB ตรง (worker มี DATABASE_URL) — ดู server/comment-leads.js
 const commentLeads = require('../server/comment-leads');
 const leadsDb = process.env.DATABASE_URL ? require('../server/db') : null;
+const captionComment = require('../server/caption-comment');
 const contentStatus = require('../server/post-content-status');
 const postEngagement = require('../server/post-engagement');
 const groupPostLink = require('../server/group-post-link') as {
@@ -451,6 +453,20 @@ test('collectComments', async ({ page }) => {
           user_id: plan.user_id,
           meta: { kind: 'collect_diag', post_log_id: item.post_log_id, ...diag },
         });
+      }
+      // โพสต์รูปอย่างเดียวที่ยังไม่ได้คอมเมนต์แคปชัน (ตอนโพสต์ยังรออนุมัติ) — เปิดโพสต์ได้แล้ว คอมเมนต์ให้ตอนนี้ (29 พ.ย. 2569)
+      if (leadsDb) {
+        const caption = await captionComment.pendingCaptionComment(leadsDb, item.post_log_id).catch(() => null);
+        if (caption) {
+          const r = await commentCaptionOnPost(active, caption, user.poster_name || user.name || String(user.id));
+          await captionComment.markCaptionComment(leadsDb, { postLogId: item.post_log_id }, r).catch(() => {});
+          await runLog({
+            level: r.posted ? 'success' : 'info',
+            message: `[${idx}/${plan.posts.length}] ${r.posted ? 'คอมเมนต์แคปชันใต้โพสต์รูปแล้ว' : `ยังคอมเมนต์แคปชันไม่ได้: ${r.note}`}`,
+            user_id: user.id,
+            meta: { kind: 'caption_in_comment', post_log_id: item.post_log_id, commented: r.posted, note: r.note },
+          });
+        }
       }
       if (leadsDb && comments.length) {
         try {
