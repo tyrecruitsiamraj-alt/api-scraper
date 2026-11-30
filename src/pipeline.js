@@ -1,7 +1,7 @@
 import { resolveProvider } from './connectors/registry.js';
 import { dailyRemaining, nextQuotaReset } from './core/scrape-task-result.js';
 import { RateLimiter } from './core/anti-ban.js';
-import { splitCriteria } from './core/candidate-match.js';
+import { splitCriteria, siteFiltersGender } from './core/candidate-match.js';
 import { classifyScrapeOutcome, lessonRowsToLogHits, rememberedPreventionLog } from './core/scrape-failure-learning.js';
 import { evaluateResumeQualification, summarizeRejections } from './core/resume-qualification.js';
 import {
@@ -143,7 +143,7 @@ export async function runConnector(connector, criteria, runtime, opts = {}) {
 
   // "ค้นกว้าง กรองแม่น": ส่งแค่ตำแหน่ง/คำค้นไปเว็บ (กัน AND ซ้อนแล้วเหลือ 0)
   // แล้วกรอง อายุ/วุฒิ/จังหวัด/เพศ จากเรซูเม่ที่ parse ได้ในระบบเราแทน
-  const { siteCriteria, localFilters, active: localFilterActive } = splitCriteria(criteria, { siteGender: connector.platform === 'jobbkk' });
+  const { siteCriteria, localFilters, active: localFilterActive } = splitCriteria(criteria, { siteGender: siteFiltersGender(connector.platform) });
   if (localFilterActive) {
     console.log(`  [${connector.label}] กรองในระบบ: ${Object.entries(localFilters).map(([k, v]) => `${k}=${v}`).join(' ')} (เว็บค้นด้วยตำแหน่ง/คำค้นอย่างเดียว)`);
   }

@@ -53,6 +53,15 @@ function candidateAge(parsed) {
  * แยก criteria เป็น 2 ชั้น: ที่ส่งไปเว็บ (กว้าง) กับที่กรองในระบบ (แม่น)
  * @returns {{ siteCriteria: object, localFilters: object, active: boolean }}
  */
+/**
+ * เว็บที่ส่งเพศไปกรองตอนค้นได้ (ยังกรองซ้ำในระบบเหมือนเดิม)
+ * JobThai: ช่อง gender=M/F ของหน้าค้นขั้นสูงกรองจริง (ทดสอบหน้าเว็บ 30 พ.ย. 2569: ค้น 3 แบบ วิศวกร กทม./อยุธยา + Call Center ได้ชายครบ 78/78)
+ * ก่อนหน้านี้ไม่ส่ง งานที่ขอผู้ชายเปิดโปรไฟล์ผู้หญิงแล้วตกเรื่องเพศเกือบครึ่ง (23–30 พ.ย. ~1,300 ใบ)
+ */
+export function siteFiltersGender(platform) {
+  return platform === 'jobbkk' || platform === 'jobthai';
+}
+
 export function splitCriteria(criteria = {}, { siteGender = false } = {}) {
   // งานเก่าจาก ERP/So Recruit ใช้ snake_case แต่ provider ใช้ camelCase.
   // แปลงที่ shared gate นี้เพื่อไม่ให้ช่วงอายุหลุดเงียบ ๆ ใน Connector ใด Connector หนึ่ง.
