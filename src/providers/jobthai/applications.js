@@ -162,3 +162,82 @@ export async function listJobthaiApplications(session, { isKnown = async () => n
 export async function fetchJobthaiApplicationResume(session, row) {
   return getEmployerText(session.request, applicationResumeUrl(row.applicationId, row.resumeCode));
 }
+
+/**
+ * ใบแบบ "ส่งไฟล์ประวัติ" / "ส่งอีเมล": หน้าใบ (www.jobthai.com/th/application/<id>) มีหัวข้อ "เอกสารการสมัครงาน"
+ * ลิงก์ไฟล์แนบเป็น /th/files/<token>/?access_token=... (หน้าเว็บสร้างลิงก์เองหลังโหลด) — โหลดด้วยคุกกี้ของบัญชีได้ไฟล์จริง
+ * (สำรวจ 2 ธ.ค. 2569: ใบส่งไฟล์ได้ PDF · ใบส่งอีเมลก็มีไฟล์แนบ + ข้อความจากผู้สมัคร)
+ */
+export const MAX_APPLICATION_FILES = 3;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+/** ชื่อไฟล์จาก content-disposition (รองรับ filename*=UTF-8'') · ไม่มี = '' */
+export function filenameFromDisposition(value) {
+  const s = String(value ?? '');
+  const star = s.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''));
+    } catch { /* fall through */ }
+  }
+  const plain = s.match(/filename\s*=\s*"?([^";]+)"?/);
+  return plain ? plain[1].trim() : '';
+}
+
+const EXT_BY_MIME = {
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/msword': 'doc',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+/** รันในหน้าเว็บ: ลิงก์ไฟล์แนบทุกไฟล์ (ไม่ซ้ำ) พร้อมชื่อที่หน้าเว็บโชว์ */
+function collectApplicationFileLinks() {
+  const seen = new Map();
+  for (const a of document.querySelectorAll('a[href*="/th/files/"]')) {
+    const label = (a.textContent || '').trim();
+    if (!seen.has(a.href) || (label && !seen.get(a.href))) seen.set(a.href, label);
+  }
+  return [...seen].map(([href, label]) => ({ href, label }));
+}
+
+/**
+ * เปิดหน้าใบในเบราว์เซอร์ที่ล็อกอินบัญชีนี้อยู่ แล้วโหลดไฟล์แนบ (ไม่เกิน 3 ไฟล์ ไฟล์ละไม่เกิน 10 MB)
+ * @returns {Promise<{ name: string, mime: string, content: Buffer }[]>}
+ */
+export async function fetchJobthaiApplicationFiles(session, row) {
+  const page = await session.context.newPage();
+  let links = [];
+  try {
+    await page.goto(applicationPageUrl(row.applicationId), { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    if (/auth\.jobthai\.com|\/login/i.test(page.url())) {
+      const e = new Error('session_expired: JobThai ไม่อยู่ในระบบนายจ้าง (หน้าใบสมัคร)');
+      e.needsRelogin = true;
+      throw e;
+    }
+    // หน้าใบโหลดข้อมูลทีหลัง — รอลิงก์ไฟล์ หรือหัวข้อของใบที่ไม่มีไฟล์
+    await page.waitForFunction(() => (
+      document.querySelector('a[href*="/th/files/"]')
+      || /ข้อความจากผู้สมัครงาน|เอกสารการสมัครงาน/.test(document.body.innerText || '')
+    ), null, { timeout: 20_000, polling: 300 }).catch(() => {});
+    await page.waitForTimeout(800);
+    links = await page.evaluate(collectApplicationFileLinks);
+  } finally {
+    await page.close().catch(() => {});
+  }
+  const files = [];
+  for (const { href, label } of links.slice(0, MAX_APPLICATION_FILES)) {
+    const res = await session.request.get(href, { timeout: 60_000 });
+    if (!res.ok()) throw new Error(`โหลดไฟล์แนบไม่ได้ (HTTP ${res.status()})`);
+    const mime = String(res.headers()['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (/text\/html/.test(mime)) throw new Error('โหลดไฟล์แนบได้หน้าเว็บแทนไฟล์ (หลุดล็อกอิน?)');
+    const content = await res.body();
+    if (content.length > MAX_ATTACHMENT_BYTES) continue;
+    let name = filenameFromDisposition(res.headers()['content-disposition']) || label.replace(/\.{3,}/g, '');
+    if (!/\.[a-z0-9]{2,5}$/i.test(name)) name = `${name || `jobthai-${row.applicationId}`}.${EXT_BY_MIME[mime] || 'bin'}`;
+    files.push({ name, mime, content });
+  }
+  return files;
+}

@@ -4,12 +4,21 @@ import fs from 'node:fs';
 import {
   APPLICANT_INBOX_HOURS,
   ENQUEUE_DUE_INBOX_SQL,
+  ENQUEUE_UPLOAD_BATCH_SQL,
+  FIND_UPLOAD_BY_SHA_SQL,
+  INSERT_UPLOAD_SQL,
   KNOWN_APPLICATIONS_SQL,
   SAVE_APPLICATION_SQL,
   hasResume,
   latestInboxSlot,
+  pickResumeFile,
   pullApplicantInbox,
 } from '../src/core/applicant-inbox.js';
+import { filenameFromDisposition } from '../src/providers/jobthai/applications.js';
+import { RESUME_UPLOADS_DDL } from '../src/db/resume-uploads-ddl.js';
+import { createHash } from 'node:crypto';
+
+const createHashHex = (buf) => createHash('sha256').update(buf).digest('hex');
 import {
   applicationHeader,
   applicationPageUrl,
@@ -139,12 +148,13 @@ test('ใส่คิวเฉพาะบัญชี JobBKK/JobThai ที่�
   assert.match(APPLICANT_INBOX_DDL, /REFERENCES candidates\(id\) ON DELETE SET NULL/);
 });
 
-function harness({ rows, pages = {}, maxOpen }) {
-  const calls = { saved: [], candidates: [], sources: [], finish: null, opened: [], known: 0, ddl: 0, loggedOut: 0 };
+function harness({ rows, pages = {}, maxOpen, uploadedSha = {} }) {
+  const calls = { saved: [], candidates: [], sources: [], finish: null, opened: [], known: 0, knownParams: null, ddl: 0, loggedOut: 0, uploads: [], enqueued: [] };
   const client = {
     query: async (sql, params) => {
       if (/lock_timeout/.test(sql)) return { rows: [] };
       if (sql === APPLICANT_INBOX_DDL) { calls.ddl += 1; return { rows: [] }; }
+      if (sql === RESUME_UPLOADS_DDL) return { rows: [] };
       if (sql === SAVE_APPLICATION_SQL) { calls.saved.push(params); return { rows: [] }; }
       throw new Error(`unexpected tx sql ${sql.slice(0, 40)}`);
     },
@@ -154,8 +164,11 @@ function harness({ rows, pages = {}, maxOpen }) {
     maxOpen,
     withTransaction: async (fn) => fn(client),
     query: async (sql, params) => {
-      if (sql === KNOWN_APPLICATIONS_SQL) { calls.known += 1; return { rows: [] }; }
+      if (sql === KNOWN_APPLICATIONS_SQL) { calls.known += 1; calls.knownParams = params; return { rows: [] }; }
       if (sql === SAVE_APPLICATION_SQL) { calls.saved.push(params); return { rows: [] }; }
+      if (sql === FIND_UPLOAD_BY_SHA_SQL) return { rows: uploadedSha[params[0]] ? [{ id: uploadedSha[params[0]] }] : [] };
+      if (sql === INSERT_UPLOAD_SQL) { calls.uploads.push(params); return { rows: [{ id: `up-${calls.uploads.length}` }] }; }
+      if (sql === ENQUEUE_UPLOAD_BATCH_SQL) { calls.enqueued.push(params[0]); return { rows: [] }; }
       throw new Error(`unexpected sql ${sql.slice(0, 40)}`);
     },
     startRun: async () => 'run1',
@@ -248,4 +261,67 @@ test('ตัวรันรับงานดึงใบสมัคร ใส�
   assert.match(runner, /async applicant_inbox\(job\)/);
   assert.match(runner, /await enqueueApplicantInboxIfDue\(\)/);
   assert.match(runner, /q\.type IN \('scrape', 'applicant_inbox'\)/);
+});
+
+// ---- รอบสอง (เจ้าของสั่ง "ทำต่อเลย" 2 ธ.ค. 2569): ใบส่งไฟล์/ส่งอีเมลของ JobThai → ไฟล์แนบเข้าคิวอ่านเรซูเม่ที่อัปโหลด
+const pdf = (s) => ({ name: `${s}.pdf`, mime: 'application/pdf', content: Buffer.from(`%PDF-${s}`) });
+
+test('เลือกไฟล์เรซูเม่จากไฟล์แนบ: PDF ก่อน Word ก่อนรูป · .doc เก่า/ไฟล์อื่น/ไฟล์ว่าง ไม่เอา', () => {
+  const img = { name: 'photo.jpg', mime: 'image/jpeg', content: Buffer.from('img') };
+  const docx = { name: 'cv.docx', mime: '', content: Buffer.from('docx') };
+  const doc = { name: 'old.doc', mime: 'application/msword', content: Buffer.from('doc') };
+  assert.equal(pickResumeFile([img, docx, pdf('cv')]).name, 'cv.pdf');
+  assert.equal(pickResumeFile([img, docx]).name, 'cv.docx');
+  assert.equal(pickResumeFile([doc, img]).name, 'photo.jpg');
+  assert.equal(pickResumeFile([doc, { name: 'x.zip', mime: 'application/zip', content: Buffer.from('z') }]), null);
+  assert.equal(pickResumeFile([{ name: 'empty.pdf', mime: 'application/pdf', content: Buffer.alloc(0) }]), null);
+  assert.equal(pickResumeFile([]), null);
+});
+
+test('ชื่อไฟล์จาก content-disposition (ชื่อไทยแบบ filename*)', () => {
+  assert.equal(filenameFromDisposition(`attachment; filename*=UTF-8''${encodeURIComponent('ประวัติ ทดสอบ.pdf')}`), 'ประวัติ ทดสอบ.pdf');
+  assert.equal(filenameFromDisposition('inline; filename="resume.pdf"'), 'resume.pdf');
+  assert.equal(filenameFromDisposition(''), '');
+});
+
+test('ใบที่เคยข้ามเพราะไม่มีเรซูเม่ในเว็บ กลับมาดึงได้เมื่อเว็บนั้นดึงไฟล์แนบได้แล้ว', () => {
+  assert.match(KNOWN_APPLICATIONS_SQL, /NOT \(\$4::boolean AND status = 'skipped' AND note LIKE '%ไม่มีเรซูเม่ในเว็บ'\)/);
+  assert.match(FIND_UPLOAD_BY_SHA_SQL, /status <> 'failed'/);
+  assert.match(ENQUEUE_UPLOAD_BATCH_SQL, /'resume_upload', 'scraper', 'upload:' \|\| \$1::text/);
+});
+
+test('ดึงใบ: ใบส่งไฟล์/อีเมลโหลดไฟล์แนบเข้าคิวอ่าน · ไฟล์เดิมใช้แถวเดิม · ไม่มีไฟล์ = ข้าม · ส่งรอบให้เครื่องอ่านไฟล์', async () => {
+  const rows = [
+    { applicationId: 'F1', applyType: 'file', resumeCode: '', positionTitle: 'พนักงานผลิต' },
+    { applicationId: 'F2', applyType: 'email', resumeCode: '', positionTitle: 'โปรแกรมเมอร์' },
+    { applicationId: 'F3', applyType: 'email', resumeCode: '', positionTitle: 'ธุรการ' },
+  ];
+  const files = { F1: [pdf('a')], F2: [pdf('b')], F3: [] };
+  const sha = (s) => createHashHex(Buffer.from(`%PDF-${s}`));
+  const { deps, connector, calls } = harness({ rows, uploadedSha: { [sha('b')]: 'up-old' } });
+  connector.department = 'LBA';
+  deps.source.fetchFiles = async (_s, row) => { calls.opened.push(row.applicationId); return files[row.applicationId]; };
+  deps.source.fileTypes = ['file', 'email', 'other'];
+  const r = await pullApplicantInbox(connector, deps);
+  assert.deepEqual({ uploaded: r.uploaded, skipped: r.skipped, opened: r.opened }, { uploaded: 2, skipped: 1, opened: 3 });
+  assert.equal(calls.knownParams[3], true);
+  assert.equal(calls.uploads.length, 1); // F2 ไฟล์เดิมเคยเข้าแล้ว ไม่เข้าซ้ำ
+  const [batchId, by, name, mime, size] = calls.uploads[0];
+  assert.deepEqual([by, name, mime, size], ['ใบสมัคร JobThai LBA', 'a.pdf', 'application/pdf', 6]);
+  const byId = Object.fromEntries(calls.saved.map((p) => [p[2], p]));
+  assert.deepEqual([byId.F1[8], byId.F1[12]], ['uploaded', 'up-1']);
+  assert.deepEqual([byId.F2[8], byId.F2[12]], ['uploaded', 'up-old']);
+  assert.deepEqual([byId.F3[8], byId.F3[9]], ['skipped', 'ไม่มีไฟล์เรซูเม่แนบ (PDF, Word หรือรูป)']);
+  assert.deepEqual(calls.enqueued, [batchId]);
+  assert.equal(calls.finish.reasonCounts.applicant_inbox_uploaded, 2);
+  assert.equal(calls.finish.opened, 0);
+});
+
+test('ดึงใบ: เว็บที่ยังดึงไฟล์แนบไม่ได้ (JobBKK) ใบส่งไฟล์ยังข้ามเหมือนเดิม และไม่วนกลับมาเปิดทุกรอบ', async () => {
+  const rows = [{ applicationId: 'attach_file:1', applyType: 'file', resumeCode: '', positionTitle: 'x' }];
+  const { deps, connector, calls } = harness({ rows });
+  const r = await pullApplicantInbox(connector, deps);
+  assert.equal(r.skipped, 1);
+  assert.equal(calls.knownParams[3], false);
+  assert.equal(calls.enqueued.length, 0);
 });

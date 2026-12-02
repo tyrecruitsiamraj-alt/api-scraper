@@ -163,7 +163,9 @@ export default async function CandidatesPage(
                 {inboxAccountLabel(r)} {r.finished_at
                   ? new Date(r.finished_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
                   : '—'}
-                {r.status === 'failed' ? ' ดึงไม่สำเร็จ' : ` ได้ ${r.saved} คน (ใหม่ ${r.new_count})`}
+                {r.status === 'failed'
+                  ? ' ดึงไม่สำเร็จ'
+                  : ` ได้ ${r.saved} คน (ใหม่ ${r.new_count})${r.uploaded ? ` · อ่านจากไฟล์แนบ ${r.uploaded} ใบ` : ''}`}
               </span>
             ))}
           </p>

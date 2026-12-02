@@ -3,7 +3,8 @@
  * เจ้าของสั่ง 2 ธ.ค. 2569: ดึงวันละ 2 รอบ 08:00 และ 17:00 · เก็บเป็นคลังกลาง ไม่ผูกใบขอ · หน้าผู้สมัครติดป้าย "สมัครเอง"
  *
  * หนึ่งแถว = ใบสมัครหนึ่งใบบนเว็บ (คนเดียวสมัครหลายตำแหน่ง = หลายแถว ชี้ผู้สมัครคนเดียวกัน)
- * status: saved บันทึกผู้สมัครแล้ว · skipped ไม่มีเรซูเม่ในเว็บ (ส่งไฟล์/อีเมล) หรือไม่มีชื่อ/ช่องทางติดต่อ · failed เปิดใบไม่ได้ (ลองใหม่รอบหน้า)
+ * status: saved บันทึกผู้สมัครแล้ว · uploaded ไฟล์แนบเข้าคิวอ่านเรซูเม่แล้ว (upload_id) · skipped ไม่มีเรซูเม่/ไฟล์ หรือไม่มีชื่อ/ช่องทางติดต่อ
+ *         failed เปิดใบไม่ได้ (ลองใหม่รอบหน้า)
  * งานดึงสร้างตารางเองตอนเริ่ม (lock_timeout สั้น — ฐานใช้ร่วมกับระบบอื่น)
  */
 export const APPLICANT_INBOX_DDL = `
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS applicant_applications (
   fetched_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (platform, connector_id, application_id)
 );
+-- ใบส่งไฟล์/ส่งอีเมล (2 ธ.ค. 2569 รอบสอง): ไฟล์แนบเข้าคิวอ่านเรซูเม่ที่อัปโหลด (resume_uploads) · ผู้สมัครได้จากแถวนั้นเมื่ออ่านเสร็จ
+ALTER TABLE applicant_applications ADD COLUMN IF NOT EXISTS upload_id uuid;
 CREATE INDEX IF NOT EXISTS idx_applicant_applications_candidate ON applicant_applications (candidate_id, applied_at DESC);
 CREATE INDEX IF NOT EXISTS idx_applicant_applications_applied ON applicant_applications (applied_at DESC);
 `;
