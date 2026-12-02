@@ -276,9 +276,12 @@ export default async function CandidatesPage(
                             const apps = applications.get(c.id) ?? [];
                             if (!apps.length) return null;
                             return (
-                              <Badge variant="secondary" className="max-w-80 truncate" title={apps.map((a) => applicantApplicationLabel(a)).join('\n')}>
-                                {applicantApplicationLabel(apps[0])}
-                                {apps.length > 1 ? ` · +${apps.length - 1} ตำแหน่ง` : ''}
+                              <Badge variant="secondary" className="max-w-80 justify-start" title={apps.map((a) => applicantApplicationLabel(a)).join('\n')}>
+                                {/* Badge จัดกลางและซ่อนส่วนเกิน — ข้อความยาวโดนตัดหัว ต้องตัดท้ายใน span แทน */}
+                                <span className="truncate">
+                                  {applicantApplicationLabel(apps[0])}
+                                  {apps.length > 1 ? ` · +${apps.length - 1} ตำแหน่ง` : ''}
+                                </span>
                               </Badge>
                             );
                           })()}

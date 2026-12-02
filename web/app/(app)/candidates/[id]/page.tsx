@@ -132,14 +132,16 @@ export default async function CandidateDetail(props: { params: Promise<{ id: str
               <div className="flex flex-wrap gap-2">
                 {applications.map((a, i) => (
                   a.source_url ? (
-                    <Badge key={`${a.platform}-${i}`} variant="secondary" asChild>
+                    <Badge key={`${a.platform}-${i}`} variant="secondary" className="max-w-full justify-start" asChild>
                       <a href={a.source_url} target="_blank" rel="noreferrer">
-                        {applicantApplicationLabel(a)}
+                        <span className="truncate">{applicantApplicationLabel(a)}</span>
                         <ExternalLinkIcon data-icon="inline-end" />
                       </a>
                     </Badge>
                   ) : (
-                    <Badge key={`${a.platform}-${i}`} variant="secondary">{applicantApplicationLabel(a)}</Badge>
+                    <Badge key={`${a.platform}-${i}`} variant="secondary" className="max-w-full justify-start">
+                      <span className="truncate">{applicantApplicationLabel(a)}</span>
+                    </Badge>
                   )
                 ))}
               </div>
