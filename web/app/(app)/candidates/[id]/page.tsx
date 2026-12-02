@@ -4,6 +4,8 @@ import { ArrowLeftIcon, ExternalLinkIcon, PencilIcon } from 'lucide-react';
 import { getCandidate, listSamePersonCandidates, recordCandidateActivity } from '@/lib/repo';
 import { AttachmentViewer } from '@/components/AttachmentViewer';
 import { uploadersByCandidate } from '@/lib/resume-uploads';
+import { applicationsByCandidate } from '@/lib/applicant-inbox';
+import { applicantApplicationLabel } from '../../../../../src/core/applicant-inbox-label.js';
 import { PdfDownloadDialog } from '@/components/PdfDownloadDialog';
 import { listResumeTemplates } from '@/lib/resume-templates';
 import { defaultResumeFields } from '@/lib/resume-template';
@@ -70,6 +72,7 @@ export default async function CandidateDetail(props: { params: Promise<{ id: str
   ));
 
   const uploadedBy = (await uploadersByCandidate([c.id])).get(c.id) ?? null;
+  const applications = (await applicationsByCandidate([c.id])).get(c.id) ?? [];
   const templates = (await listResumeTemplates()).map((t) => ({ id: t.id, name: t.name, isDefault: t.isDefault, fields: defaultResumeFields(t.settings) }));
   const sourceLabel = (platform: string) =>
     `${PLATFORM_LABEL[platform] ?? platform}${platform === 'upload' && uploadedBy ? ` · ${uploadedBy}` : ''}`;
@@ -125,6 +128,22 @@ export default async function CandidateDetail(props: { params: Promise<{ id: str
                 )
               ))}
             </div>
+            {applications.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {applications.map((a, i) => (
+                  a.source_url ? (
+                    <Badge key={`${a.platform}-${i}`} variant="secondary" asChild>
+                      <a href={a.source_url} target="_blank" rel="noreferrer">
+                        {applicantApplicationLabel(a)}
+                        <ExternalLinkIcon data-icon="inline-end" />
+                      </a>
+                    </Badge>
+                  ) : (
+                    <Badge key={`${a.platform}-${i}`} variant="secondary">{applicantApplicationLabel(a)}</Badge>
+                  )
+                ))}
+              </div>
+            )}
           </div>
           <div className="hidden flex-col items-end gap-0.5 text-sm sm:flex">
             <p className="font-medium">{c.phone || '—'}</p>

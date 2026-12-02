@@ -344,8 +344,15 @@ async function settleResumePage(page) {
  * @param {{ context: import('playwright').BrowserContext } | import('playwright').BrowserContext} session
  */
 export async function fetchResumeHtml(session, id, runtime = {}) {
+  return fetchRenderedResumeHtml(session, resumeDetailUrl(id), runtime, `render_resume_${id}`);
+}
+
+/**
+ * Render any resume page in the logged-in browser — ใช้ทั้งหน้าเรซูเม่จากการค้น (preview_new)
+ * และใบสมัครที่คนสมัครเข้ามาเอง (/resumes/view/detail/... จากกล่อง ICMS) ซึ่งใช้หน้าตาเดียวกัน
+ */
+export async function fetchRenderedResumeHtml(session, url, runtime = {}, label = 'render_resume') {
   const context = session?.context ?? session; // accept a session object or a raw context
-  const url = resumeDetailUrl(id);
   return withRetry(
     async () => {
       const page = await context.newPage();
@@ -380,7 +387,7 @@ export async function fetchResumeHtml(session, id, runtime = {}) {
         await page.close().catch(() => {});
       }
     },
-    { debug: runtime.debug, label: `render_resume_${id}`, retries: 2 },
+    { debug: runtime.debug, label, retries: 2 },
   );
 }
 

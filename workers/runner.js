@@ -28,12 +28,18 @@ import {
   finishRun,
   getConnector,
   getTaskById,
+  markCandidateNameHidden,
   recoverStaleRunningTasks,
+  saveAsset,
   saveConnectorSession,
   startRun,
   touchRun,
+  upsertCandidate,
+  upsertSource,
 } from '../src/db/repositories.js';
 import { refreshJobthaiContacts } from '../src/core/jobthai-contact-refresh.js';
+import { ENQUEUE_DUE_INBOX_SQL, latestInboxSlot, pullApplicantInbox } from '../src/core/applicant-inbox.js';
+import { resolveProvider } from '../src/connectors/registry.js';
 import { runConnector } from '../src/pipeline.js';
 import { ocrBacklog, runTask } from '../src/tasks-worker.js';
 import { aiStatus } from '../src/core/ai-models.js';
@@ -202,6 +208,19 @@ const HANDLERS = {
       countScrapedToday,
     });
   },
+  // ดึงคนที่สมัครเข้ามาเองที่ประกาศของเรา (กล่องใบสมัคร JobBKK ICMS / JobThai) เข้าคลังผู้สมัคร (เจ้าของสั่ง 2 ธ.ค. 2569)
+  // connector_key = '<platform>:<connectorId>' — ล็อกบัญชีเดียวกับงานค้น ไม่รันซ้อน · ไม่กินโควต้าเปิดโปรไฟล์ต่อวัน
+  async applicant_inbox(job) {
+    const { platform, id: connectorId } = splitConnectorKey(job.connector_key);
+    const connector = await getConnector(connectorId);
+    if (!connector) throw new Error(`connector not found: ${job.connector_key}`);
+    if (connector.platform !== platform) throw new Error(`บัญชี ${connectorId} ไม่ใช่ ${platform}`);
+    return pullApplicantInbox(connector, {
+      query, withTransaction, provider: resolveProvider(platform), runtime: loadRuntime(),
+      startRun, finishRun, touchRun, saveConnectorSession,
+      upsertCandidate, upsertSource, saveAsset, markCandidateNameHidden,
+    });
+  },
   // Content Orchestrator draft: AI คิด caption + รูป + brief สำหรับ 1 campaign
   // (ใบขอที่หาคนไม่ได้) → เก็บ campaign_contents (draft) → campaign 'pending_approval'.
   // ไม่ต้องใช้ browser (แค่เรียก API Claude/OpenAI) — connector_key = 'orchestrator:<campaignId>'
@@ -314,7 +333,7 @@ async function claimNext() {
            -- เพราะคิวอาจหลุดล็อกระหว่างงานยังวิ่ง (เจอ 30 ต.ค. 2569: 2 งานรันบัญชีเดียวกันพร้อมกัน)
            AND NOT EXISTS (
              SELECT 1 FROM scrape_tasks rt
-              WHERE q.type = 'scrape'
+              WHERE q.type IN ('scrape', 'applicant_inbox')
                 AND rt.connector_id::text = split_part(q.connector_key, ':', 2)
                 AND rt.status = 'running'
                 AND rt.updated_at > now() - interval '10 minutes'
@@ -597,11 +616,31 @@ async function readOcrBacklogIfDue() {
   }
 }
 
+// ดึงใบสมัครที่คนสมัครเข้ามาเอง รอบ 08:00 และ 17:00 (เจ้าของ 2 ธ.ค. 2569) — เช็กทุก 5 นาที ทุกบัญชี JobBKK/JobThai ที่เปิดอยู่
+// รอบไหนยังไม่มีงานตั้งแต่เวลารอบ = ใส่คิวให้ (เครื่องดับตอนถึงเวลา เปิดกลับมาก็ดึงเลย) · หลายตัวรันใส่ได้ตัวเดียว (advisory lock)
+const INBOX_CHECK_MS = 5 * 60 * 1000;
+let lastInboxCheck = 0;
+async function enqueueApplicantInboxIfDue() {
+  if (Date.now() - lastInboxCheck < INBOX_CHECK_MS) return;
+  lastInboxCheck = Date.now();
+  try {
+    await withTransaction(async (client) => {
+      const lock = await client.query(`SELECT pg_try_advisory_xact_lock(hashtext('applicant-inbox-enqueue')) AS ok`);
+      if (!lock.rows[0]?.ok) return;
+      const { rows } = await client.query(ENQUEUE_DUE_INBOX_SQL, [latestInboxSlot().toISOString()]);
+      if (rows.length) console.log(`  ใบสมัครเข้ามาเอง: ใส่คิวดึง ${rows.map((r) => r.connector_key).join(', ')}`);
+    });
+  } catch (e) {
+    console.warn(`  ใส่คิวดึงใบสมัครไม่สำเร็จ — ${e?.message ?? e}`);
+  }
+}
+
 async function runOne() {
   await heartbeat();
   await recoverStale();
   if (!process.argv.includes('--selftest')) {
     await syncJarvisIfDue();
+    await enqueueApplicantInboxIfDue();
     // ทำเบื้องหลัง ไม่ให้การอ่านไฟล์ย้อนหลังหน่วงการรับงาน Scrap
     readOcrBacklogIfDue();
     sendCommentLeadsIfDue();

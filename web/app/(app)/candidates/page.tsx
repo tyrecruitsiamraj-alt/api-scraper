@@ -5,6 +5,8 @@ import { authOptions } from '@/lib/auth';
 import { countCandidates, listCandidateRequesters, listCandidates, listCandidateProvinces } from '@/lib/repo';
 import { ScrapingNav } from '@/components/ScrapingNav';
 import { uploadersByCandidate } from '@/lib/resume-uploads';
+import { applicationsByCandidate, latestInboxRuns } from '@/lib/applicant-inbox';
+import { applicantApplicationLabel, inboxAccountLabel } from '../../../../src/core/applicant-inbox-label.js';
 import { markCandidateCalledAction, markCandidateViewedAction } from '@/lib/actions';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -94,6 +96,17 @@ export default async function CandidatesPage(
   const pages = Math.max(1, Math.ceil(total / limit));
   // ป้าย "อัปโหลด" บอกชื่อคนอัปโหลดด้วย
   const uploaders = await uploadersByCandidate(rows.filter((r) => (r.platforms ?? []).includes('upload')).map((r) => r.id));
+  // ป้าย "สมัครเอง" — คนที่สมัครเข้ามาที่ประกาศของเราบน JobBKK/JobThai
+  const [applications, inboxRuns] = await Promise.all([
+    applicationsByCandidate(rows.flatMap((r) => [r.id, ...r.duplicate_ids])),
+    latestInboxRuns(),
+  ]);
+  for (const r of rows) {
+    const merged = [r.id, ...r.duplicate_ids]
+      .flatMap((id) => applications.get(id) ?? [])
+      .sort((a, b) => String(b.applied_at ?? '').localeCompare(String(a.applied_at ?? '')));
+    if (merged.length) applications.set(r.id, merged);
+  }
 
   // เก็บ query ปัจจุบัน (ยกเว้น page) เพื่อใส่ในลิงก์แท็บ/หน้า
   const baseParams = (extra: Record<string, string> = {}) => {
@@ -140,6 +153,19 @@ export default async function CandidatesPage(
           </p>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
             เก็บทุกคนที่พบไว้ที่นี่ จะได้ไม่เสียโควตาเปิดซ้ำ ส่วนงานค้นหาจะนับเฉพาะคนที่ผ่านช่วงอายุและ Hard Filter
+          </p>
+          <p className="text-sm text-muted-foreground">
+            ดึงใบสมัครที่คนสมัครเข้ามาเองทุกวัน 08:00 และ 17:00
+            {inboxRuns.length > 0 && ' · ล่าสุด '}
+            {inboxRuns.map((r, i) => (
+              <span key={`${r.platform}-${r.department}-${i}`}>
+                {i > 0 && ' · '}
+                {inboxAccountLabel(r)} {r.finished_at
+                  ? new Date(r.finished_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                  : '—'}
+                {r.status === 'failed' ? ' ดึงไม่สำเร็จ' : ` ได้ ${r.saved} คน (ใหม่ ${r.new_count})`}
+              </span>
+            ))}
           </p>
         </header>
 
@@ -237,12 +263,26 @@ export default async function CandidatesPage(
                           {c.profile_asset_id && <AvatarImage src={`/api/assets/${c.profile_asset_id}`} alt="" />}
                           <AvatarFallback>{(c.full_name || '?').trim().charAt(0)}</AvatarFallback>
                         </Avatar>
-                        <Link href={`/candidates/${c.id}`} className="font-medium text-foreground hover:text-primary">
-                          {c.full_name || '(ไม่มีชื่อ)'}
-                        </Link>
-                        {c.duplicate_ids.length > 0 && (
-                          <Badge variant="outline" title="เบอร์หรืออีเมลตรงกัน หรือแถวเก่าที่ชื่อ-นามสกุลตรงกัน รวมเป็นแถวเดียว">รวม {c.duplicate_ids.length + 1} ประวัติ</Badge>
-                        )}
+                        <div className="flex min-w-0 flex-col items-start gap-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link href={`/candidates/${c.id}`} className="font-medium text-foreground hover:text-primary">
+                              {c.full_name || '(ไม่มีชื่อ)'}
+                            </Link>
+                            {c.duplicate_ids.length > 0 && (
+                              <Badge variant="outline" title="เบอร์หรืออีเมลตรงกัน หรือแถวเก่าที่ชื่อ-นามสกุลตรงกัน รวมเป็นแถวเดียว">รวม {c.duplicate_ids.length + 1} ประวัติ</Badge>
+                            )}
+                          </div>
+                          {(() => {
+                            const apps = applications.get(c.id) ?? [];
+                            if (!apps.length) return null;
+                            return (
+                              <Badge variant="secondary" className="max-w-80 truncate" title={apps.map((a) => applicantApplicationLabel(a)).join('\n')}>
+                                {applicantApplicationLabel(apps[0])}
+                                {apps.length > 1 ? ` · +${apps.length - 1} ตำแหน่ง` : ''}
+                              </Badge>
+                            );
+                          })()}
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell className="max-w-48 truncate px-4 py-3 text-muted-foreground">{c.desired_positions || '—'}</TableCell>
