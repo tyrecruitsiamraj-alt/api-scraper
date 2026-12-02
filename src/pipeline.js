@@ -22,9 +22,7 @@ import {
   finishRun,
   storedIdentityByExternalId,
   getConnectorCooldownUntil,
-  getProviderCap,
   isTaskEnabled,
-  platformScrapedToday,
   saveAsset,
   saveConnectorSession,
   linkCandidateToTask,
@@ -148,11 +146,9 @@ export async function runConnector(connector, criteria, runtime, opts = {}) {
     console.log(`  [${connector.label}] กรองในระบบ: ${Object.entries(localFilters).map(([k, v]) => `${k}=${v}`).join(' ')} (เว็บค้นด้วยตำแหน่ง/คำค้นอย่างเดียว)`);
   }
 
-  // per-round limit ∩ เพดานต่อวัน (เพดานของเว็บในแท็บโควต้าเมื่อตั้งไว้ ไม่งั้นเพดานของบัญชี)
+  // per-round limit ∩ เพดานต่อวันของบัญชีนี้ (แต่ละบัญชีมีแพ็กเกจของตัวเอง)
   const today = await countScrapedToday(connector.id);
-  const providerCap = await getProviderCap(connector.platform);
-  const platformToday = providerCap != null ? await platformScrapedToday(connector.platform) : 0;
-  const daily = dailyRemaining({ connectorCap: connector.daily_cap, connectorToday: today, providerCap, platformToday });
+  const daily = dailyRemaining({ connectorCap: connector.daily_cap, connectorToday: today });
   // Honor an explicitly requested count (count-mode tasks set criteria.maxCandidates);
   // fall back to the connector's per-round scrape_limit when none is given.
   // The daily caps below still bound the result strictly (anti-ban).
@@ -177,9 +173,7 @@ export async function runConnector(connector, criteria, runtime, opts = {}) {
     }
     if (target <= 0) {
       status = 'cooldown';
-      error = daily.by === 'provider'
-        ? `provider daily cap reached for ${connector.platform} (${daily.used}/${daily.cap})`
-        : `connector daily cap reached (${daily.used}/${daily.cap})`;
+      error = `connector daily cap reached for ${connector.label} (${daily.used}/${daily.cap})`;
       // โควต้าเต็ม = ไม่ค้น งานนี้จบและตีกลับใบใน Jarvis ทันที (tasks-worker) ไม่ลองซ้ำ
       cooldownUntil = nextQuotaReset().toISOString();
       waitReason = 'daily_cap';

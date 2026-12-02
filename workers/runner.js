@@ -27,9 +27,7 @@ import {
   fillCandidateContacts,
   finishRun,
   getConnector,
-  getProviderCap,
   getTaskById,
-  platformScrapedToday,
   recoverStaleRunningTasks,
   saveConnectorSession,
   startRun,
@@ -201,7 +199,7 @@ const HANDLERS = {
     const ids = Array.isArray(job.payload?.externalIds) ? job.payload.externalIds.map(String) : [];
     return refreshJobthaiContacts(connector, ids, {
       query, runtime: loadRuntime(), fillCandidateContacts, startRun, finishRun, touchRun, saveConnectorSession,
-      countScrapedToday, getProviderCap, platformScrapedToday,
+      countScrapedToday,
     });
   },
   // Content Orchestrator draft: AI คิด caption + รูป + brief สำหรับ 1 campaign

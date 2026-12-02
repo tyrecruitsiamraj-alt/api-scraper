@@ -56,7 +56,7 @@ import {
   setConnectorEnabled,
   setFbAccountWorker,
   setFbCaptionInComment,
-  setProviderCap,
+  setConnectorDailyCap,
   setFacebookDailyCapForAll,
   setTaskEnabled,
   setSoRecruitRequestStatus,
@@ -1394,14 +1394,17 @@ export async function deleteFacebookAccountAction(formData: FormData) {
   revalidatePath('/settings/connectors');
 }
 
-export async function setProviderCapAction(formData: FormData) {
+/** เพดานเปิดโปรไฟล์ต่อวันของบัญชีค้นหาหนึ่งบัญชี (หน้าโควต้าการใช้งาน) — ตัวค้นตัดสินด้วยค่านี้ */
+export async function setAccountCapAction(formData: FormData) {
   await requireSession();
-  const platform = String(formData.get('platform') ?? '').trim();
+  const id = String(formData.get('id') ?? '').trim();
   const dailyCap = Number.parseInt(String(formData.get('dailyCap') ?? ''), 10);
-  if (platform && Number.isFinite(dailyCap) && dailyCap >= 0) await setProviderCap(platform, dailyCap);
-  revalidatePath('/connectors');
-  revalidatePath('/settings');
+  if (id && Number.isFinite(dailyCap) && dailyCap >= 0 && dailyCap <= 5000) await setConnectorDailyCap(id, dailyCap);
+  revalidatePath('/settings/quota');
   revalidatePath('/settings/connectors');
+  revalidatePath('/settings');
+  revalidatePath('/connectors');
+  revalidatePath('/dashboard');
 }
 
 export async function setFacebookDailyCapAction(formData: FormData) {

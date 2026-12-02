@@ -622,7 +622,10 @@ export async function listAllConnectors() {
     `SELECT platform || ':' || id::text AS key, platform, label, username,
             scrape_limit, daily_cap, enabled, cooldown_until, last_login_at, created_at,
             NULL::timestamptz AS paused_until, NULL::text AS pause_reason,
-            NULL::integer AS used_today, NULL::text AS preferred_worker, NULL::boolean AS skip_warmup,
+            COALESCE((SELECT SUM(r.opened_count)::int FROM scrape_runs r
+                       WHERE r.connector_id = connectors.id
+                         AND r.started_at >= ((now() AT TIME ZONE 'Asia/Bangkok')::date::timestamp AT TIME ZONE 'Asia/Bangkok')), 0) AS used_today,
+            NULL::text AS preferred_worker, NULL::boolean AS skip_warmup,
             (NULLIF(password_enc, '') IS NOT NULL) AS has_password,
             '[]'::jsonb AS group_ids,
             NULLIF(to_jsonb(connectors)->>'department', '') AS department,
@@ -762,16 +765,14 @@ export async function listConnectorOptions(): Promise<ScrapeConnectorOption[]> {
 
 /**
  * โควต้าเปิดโปรไฟล์ที่เหลือวันนี้ของบัญชี — นิยามเดียวกับตัวค้น (src/pipeline.js → dailyRemaining)
- * เพดานในแท็บโควต้า (provider_limits) ชนะเพดานของบัญชี · นับวันตามเวลาไทย
+ * นับต่อบัญชี (แต่ละบัญชีมีแพ็กเกจของตัวเอง) · นับวันตามเวลาไทย
  */
 export async function connectorQuotaToday(id: string) {
-  const rows = await q<{ platform: string; connector_cap: number; provider_cap: number | null; connector_today: number; platform_today: number }>(
-    `SELECT c.platform, c.daily_cap AS connector_cap, pl.daily_cap AS provider_cap,
+  const rows = await q<{ platform: string; connector_cap: number; connector_today: number }>(
+    `SELECT c.platform, c.daily_cap AS connector_cap,
             COALESCE((SELECT SUM(r.opened_count) FROM scrape_runs r WHERE r.connector_id = c.id
-                       AND r.started_at >= ((now() AT TIME ZONE 'Asia/Bangkok')::date::timestamp AT TIME ZONE 'Asia/Bangkok')), 0)::int AS connector_today,
-            COALESCE((SELECT SUM(r.opened_count) FROM scrape_runs r WHERE r.platform = c.platform
-                       AND r.started_at >= ((now() AT TIME ZONE 'Asia/Bangkok')::date::timestamp AT TIME ZONE 'Asia/Bangkok')), 0)::int AS platform_today
-       FROM connectors c LEFT JOIN provider_limits pl ON pl.platform = c.platform
+                       AND r.started_at >= ((now() AT TIME ZONE 'Asia/Bangkok')::date::timestamp AT TIME ZONE 'Asia/Bangkok')), 0)::int AS connector_today
+       FROM connectors c
       WHERE c.id = $1`,
     [id],
   );
@@ -779,10 +780,7 @@ export async function connectorQuotaToday(id: string) {
   if (!r) return null;
   return {
     platform: r.platform,
-    ...dailyRemaining({
-      connectorCap: Number(r.connector_cap), connectorToday: Number(r.connector_today),
-      providerCap: r.provider_cap == null ? null : Number(r.provider_cap), platformToday: Number(r.platform_today),
-    }),
+    ...dailyRemaining({ connectorCap: Number(r.connector_cap), connectorToday: Number(r.connector_today) }),
   };
 }
 
@@ -942,29 +940,42 @@ export async function returnFacebookAccountToPosting(id: string, actor: string |
 }
 
 // ---------------------------------------------------------------------------
-// Provider daily caps (provider_limits) — across all connectors of a platform
+// เพดานเปิดโปรไฟล์ต่อวัน — ต่อบัญชีค้นหา (connectors.daily_cap) ค่าเดียวกับที่ตัวค้นใช้ตัดสิน
+// 1 ธ.ค. 2569: เลิกใช้เพดานรวมทั้งเว็บ (provider_limits) เพราะ LBD ซื้อแพ็กเกจ JobBKK แยกจาก LBA
 // ---------------------------------------------------------------------------
 // Start of calendar day in Asia/Bangkok (for daily quota counters).
 const BANGKOK_DAY_START = `((now() AT TIME ZONE 'Asia/Bangkok')::date::timestamp AT TIME ZONE 'Asia/Bangkok')`;
 
-export type ProviderLimitRow = { platform: string; daily_cap: number; updated_at: string; used_today: number };
+export type AccountLimitRow = {
+  id: string;
+  platform: string;
+  label: string;
+  /** รหัสธุรกิจ LBD/LBA/LM — null = ไม่ระบุ */
+  department: string | null;
+  enabled: boolean;
+  daily_cap: number;
+  used_today: number;
+  updated_at: string;
+};
 
-export async function listProviderLimits() {
-  return q<ProviderLimitRow>(
-    `SELECT pl.platform, pl.daily_cap, pl.updated_at,
+/** บัญชีค้นหาที่ยังไม่ถูกลบ พร้อมยอดเปิดโปรไฟล์วันนี้ของบัญชีนั้น */
+export async function listAccountLimits() {
+  return q<AccountLimitRow>(
+    `SELECT c.id::text AS id, c.platform, c.label,
+            NULLIF(UPPER(TRIM(to_jsonb(c)->>'department')), '') AS department,
+            c.enabled, c.daily_cap, c.updated_at,
             COALESCE((SELECT SUM(r.opened_count)::int FROM scrape_runs r
-                       WHERE r.platform = pl.platform
+                       WHERE r.connector_id = c.id
                          AND r.started_at >= ${BANGKOK_DAY_START}), 0) AS used_today
-       FROM provider_limits pl ORDER BY pl.platform`,
+       FROM connectors c
+      WHERE to_jsonb(c)->>'deleted_at' IS NULL
+      ORDER BY CASE c.platform WHEN 'jobthai' THEN 0 WHEN 'jobbkk' THEN 1 ELSE 2 END,
+               NULLIF(UPPER(TRIM(to_jsonb(c)->>'department')), '') NULLS LAST, c.label`,
   );
 }
 
-export async function setProviderCap(platform: string, dailyCap: number) {
-  await q(
-    `INSERT INTO provider_limits (platform, daily_cap) VALUES ($1,$2)
-     ON CONFLICT (platform) DO UPDATE SET daily_cap = EXCLUDED.daily_cap, updated_at = now()`,
-    [platform, dailyCap],
-  );
+export async function setConnectorDailyCap(id: string, dailyCap: number) {
+  await q('UPDATE connectors SET daily_cap = $2, updated_at = now() WHERE id::text = $1', [id, dailyCap]);
 }
 
 // Facebook posting quota is PER ACCOUNT (15/account/day), unlike the scraper platforms

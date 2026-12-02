@@ -59,9 +59,9 @@ function backDate(iso: string) {
 
 const STATE_RANK: Record<AccountState, number> = { ready: 0, full: 1, offline: 2, paused: 3, verify: 4, off: 5 };
 
-/** โควต้าที่เหลือวันนี้ — บัญชีที่ไม่คุมโควต้าถือว่าเหลือ 0 เพื่อไม่ให้แซงบัญชีโพสต์ */
+/** โควต้าโพสต์ที่เหลือวันนี้ — บัญชีค้นหาถือว่าเหลือ 0 เพื่อไม่ให้แซงบัญชีโพสต์ */
 function roomLeft(c: UnifiedConnectorRow): number {
-  if (c.daily_cap === null || c.used_today === null) return 0;
+  if (c.platform !== 'facebook' || c.daily_cap === null || c.used_today === null) return 0;
   return Math.max(0, c.daily_cap - c.used_today);
 }
 
@@ -197,7 +197,8 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                           </>
                         ) : (
                           <>
-                            <span className="text-sm tabular-nums">{c.scrape_limit}<span className="text-muted-foreground"> / รอบ</span></span>
+                            <span className="text-sm tabular-nums">{c.used_today ?? 0}<span className="text-muted-foreground"> / {c.daily_cap ?? 0}</span></span>
+                            <span className="text-xs text-muted-foreground">เปิดโปรไฟล์วันนี้</span>
                           </>
                         )}
                       </div>

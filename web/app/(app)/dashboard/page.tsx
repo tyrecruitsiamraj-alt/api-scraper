@@ -1,4 +1,4 @@
-import { dashboardStats, listProviderLimits, recentRuns } from '@/lib/repo';
+import { dashboardStats, listAccountLimits, recentRuns } from '@/lib/repo';
 import { WorkerStatus } from '@/components/WorkerStatus';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -56,7 +56,7 @@ export default async function DashboardPage() {
   const [{ totals, byPlatform, completeness }, runs, limits] = await Promise.all([
     dashboardStats(),
     recentRuns(12),
-    listProviderLimits(),
+    listAccountLimits(),
   ]);
 
   return (
@@ -76,7 +76,7 @@ export default async function DashboardPage() {
         <Stat
           label="โควต้าที่ใช้วันนี้ (รวม)"
           value={limits.reduce((a, p) => a + p.used_today, 0).toLocaleString()}
-          sub={`จากเพดาน ${limits.reduce((a, p) => a + p.daily_cap, 0).toLocaleString()}`}
+          sub={`จากเพดาน ${limits.filter((p) => p.enabled).reduce((a, p) => a + p.daily_cap, 0).toLocaleString()}`}
         />
       </div>
 

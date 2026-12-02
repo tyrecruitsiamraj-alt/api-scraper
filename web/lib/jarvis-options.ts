@@ -144,7 +144,11 @@ export type JarvisScrapeAccountOption = {
   department: string | null;
   enabled: boolean;
   cooldown_until: string | null;
-  /** โควต้าเปิดดูโปรไฟล์ต่อวันของเว็บนั้น (นับรวมทุกบัญชีของเว็บเดียวกัน) */
+  /**
+   * เพดานเปิดดูโปรไฟล์ต่อวันของ "บัญชีนี้" และยอดที่บัญชีนี้ใช้วันนี้ — ค่าเดียวกับที่ตัวค้นตัดสิน
+   * ชื่อช่องคงเดิมเพราะ Jarvis อ่านชื่อนี้ (platform_cap − platform_used_today = จำนวนที่สั่งได้)
+   * 1 ธ.ค. 2569: เดิมนับรวมทุกบัญชีของเว็บ เปลี่ยนเป็นต่อบัญชีเพราะ LBD ซื้อแพ็กเกจ JobBKK แยกจาก LBA
+   */
   platform_cap: number | null;
   platform_used_today: number;
   queue: { running: number; queued: number };
@@ -359,10 +363,10 @@ export async function getJarvisOptions(opts: { requestNo?: string | null } = {})
     }>(
       `SELECT c.id, c.platform, COALESCE(NULLIF(TRIM(c.label), ''), c.platform) AS label,
               NULLIF(TRIM(to_jsonb(c)->>'department'), '') AS department, c.enabled, c.cooldown_until,
-              pl.daily_cap AS platform_cap,
+              c.daily_cap AS platform_cap,
               COALESCE((SELECT SUM(r.opened_count)::int FROM scrape_runs r
-                         WHERE r.platform = c.platform AND r.started_at >= ${BANGKOK_DAY_START}), 0) AS platform_used_today
-         FROM connectors c LEFT JOIN provider_limits pl ON pl.platform = c.platform
+                         WHERE r.connector_id = c.id AND r.started_at >= ${BANGKOK_DAY_START}), 0) AS platform_used_today
+         FROM connectors c
         WHERE c.platform IN ('jobthai', 'jobbkk') AND to_jsonb(c)->>'deleted_at' IS NULL
         ORDER BY c.platform, 3`,
     ).catch(() => []),
@@ -564,7 +568,7 @@ export async function getJarvisOptions(opts: { requestNo?: string | null } = {})
       warning = `บัญชีพักถึง ${thaiDateTime(c.cooldown_until)}`;
     } else if (cap != null && used >= cap) {
       status = 'full';
-      warning = `${c.platform} เปิดดูโปรไฟล์ครบโควต้าวันนี้แล้ว (${used}/${cap})`;
+      warning = `บัญชีนี้เปิดดูโปรไฟล์ครบโควต้าวันนี้แล้ว (${used}/${cap})`;
     }
     return {
       id: String(c.id), platform: c.platform, label: c.label, department: c.department, enabled: c.enabled, cooldown_until: c.cooldown_until,

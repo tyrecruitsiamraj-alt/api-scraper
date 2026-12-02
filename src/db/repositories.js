@@ -65,33 +65,6 @@ export async function countScrapedToday(connectorId) {
 }
 
 // ---------------------------------------------------------------------------
-// Provider-level daily cap (across ALL connectors of a platform) — enforced strictly
-// ---------------------------------------------------------------------------
-export async function getProviderCap(platform) {
-  const { rows } = await query('SELECT daily_cap FROM provider_limits WHERE platform = $1', [platform]);
-  return rows[0]?.daily_cap ?? null; // null = no provider-level cap configured
-}
-
-export async function setProviderCap(platform, dailyCap) {
-  await query(
-    `INSERT INTO provider_limits (platform, daily_cap) VALUES ($1,$2)
-     ON CONFLICT (platform) DO UPDATE SET daily_cap = EXCLUDED.daily_cap, updated_at = now()`,
-    [platform, dailyCap],
-  );
-}
-
-/** Resumes opened today across ALL connectors of this platform. */
-export async function platformScrapedToday(platform) {
-  const { rows } = await query(
-    `SELECT COALESCE(SUM(opened_count), 0)::int AS n FROM scrape_runs
-      WHERE platform = $1
-        AND started_at >= ((now() AT TIME ZONE 'Asia/Bangkok')::date::timestamp AT TIME ZONE 'Asia/Bangkok')`,
-    [platform],
-  );
-  return rows[0]?.n ?? 0;
-}
-
-// ---------------------------------------------------------------------------
 // Scrape tasks
 // ---------------------------------------------------------------------------
 export async function createTask(t) {

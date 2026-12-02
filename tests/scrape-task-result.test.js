@@ -95,17 +95,29 @@ test('รับใบ Scrap จาก Jarvis ตอนโควต้าเต�
   assert.equal(scrapeFailNote('โควต้าค้นหาวันนี้เต็ม'), 'โควต้าค้นหาวันนี้เต็มแล้ว ยังไม่ได้ค้น ให้สั่ง Scrap ใหม่พรุ่งนี้');
 });
 
-// 23 พ.ย. 2569: ตั้ง JobThai 1,000 ในแท็บโควต้า แต่ระบบหยุดที่เพดานบัญชี 200
-test('the quota-tab limit is the real daily limit; the account limit only applies when the tab has none', () => {
-  assert.deepEqual(
-    dailyRemaining({ connectorCap: 200, connectorToday: 207, providerCap: 1000, platformToday: 207 }),
-    { remaining: 793, cap: 1000, used: 207, by: 'provider' },
-  );
-  assert.equal(dailyRemaining({ connectorCap: 200, connectorToday: 0, providerCap: 1000, platformToday: 1000 }).remaining, 0);
-  assert.deepEqual(
-    dailyRemaining({ connectorCap: 200, connectorToday: 150, providerCap: null, platformToday: 0 }),
-    { remaining: 50, cap: 200, used: 150, by: 'connector' },
-  );
+// 1 ธ.ค. 2569: LBD ซื้อแพ็กเกจ JobBKK แยกจาก LBA — เพดานตัดสินต่อบัญชี บัญชีหนึ่งเต็มไม่กินโควต้าอีกบัญชี
+test('daily limit is per account: one JobBKK account being full does not block the other', () => {
+  const lba = dailyRemaining({ connectorCap: 200, connectorToday: 200 });
+  const lbd = dailyRemaining({ connectorCap: 200, connectorToday: 0 });
+  assert.deepEqual(lba, { remaining: 0, cap: 200, used: 200, by: 'connector' });
+  assert.deepEqual(lbd, { remaining: 200, cap: 200, used: 0, by: 'connector' });
+  assert.deepEqual(dailyRemaining({ connectorCap: 1000, connectorToday: 1079 }), { remaining: 0, cap: 1000, used: 1079, by: 'connector' });
+  // ค่าจากฐานมาเป็น string/null ได้ — ไม่รู้เพดาน = ห้ามเปิด (ไม่ปล่อยไม่จำกัด)
+  assert.deepEqual(dailyRemaining({ connectorCap: '150', connectorToday: '40' }), { remaining: 110, cap: 150, used: 40, by: 'connector' });
+  assert.equal(dailyRemaining({ connectorCap: null, connectorToday: 0 }).remaining, 0);
+});
+
+test('worker, Jarvis intake, quota page and Jarvis options all count the same per-account limit', () => {
+  const pipeline = fs.readFileSync(new URL('../src/pipeline.js', import.meta.url), 'utf8');
+  const repo = fs.readFileSync(new URL('../web/lib/repo.ts', import.meta.url), 'utf8');
+  const options = fs.readFileSync(new URL('../web/lib/jarvis-options.ts', import.meta.url), 'utf8');
+  assert.match(pipeline, /dailyRemaining\(\{ connectorCap: connector\.daily_cap, connectorToday: today \}\)/);
+  assert.doesNotMatch(pipeline, /getProviderCap|platformScrapedToday/);
+  const quotaFn = repo.slice(repo.indexOf('export async function connectorQuotaToday'), repo.indexOf('export async function getConnectorOption'));
+  assert.match(quotaFn, /r\.connector_id = c\.id/);
+  assert.doesNotMatch(quotaFn, /provider_limits|r\.platform = c\.platform/);
+  assert.match(repo, /export async function listAccountLimits[\s\S]*?r\.connector_id = c\.id/);
+  assert.doesNotMatch(options, /provider_limits/);
 });
 
 // ข้อความจริงจากเครื่อง RM009 คืน 25 พ.ย. 2569

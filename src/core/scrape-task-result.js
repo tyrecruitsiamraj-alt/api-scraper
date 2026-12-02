@@ -96,11 +96,13 @@ export function classifyScrapeTaskResult(result) {
 }
 
 /**
- * วันนี้เปิดดูโปรไฟล์ได้อีกกี่คน
- * เพดานของเว็บ (แท็บ "โควต้าการใช้งาน" รวมทุกบัญชีของเว็บนั้น) คือเพดานจริงเมื่อตั้งไว้ · เพดานของบัญชีใช้เฉพาะเว็บที่ยังไม่ได้ตั้ง
- * 23 พ.ย. 2569: เจ้าของตั้ง JobThai 1,000 แต่บัญชี JobThai-Main มีเพดาน 200 ซ่อนอยู่ ระบบหยุดที่ 200 ขณะที่ Jarvis บอกเหลือ 964
+ * วันนี้บัญชีนี้เปิดดูโปรไฟล์ได้อีกกี่คน — เพดานตัดสินที่ "ต่อบัญชี" อย่างเดียว (connectors.daily_cap)
+ * แก้ได้ที่หน้าโควต้าการใช้งาน ซึ่งโชว์แยกรายบัญชีด้วยค่าเดียวกันนี้ จึงไม่มีเพดานซ่อน
+ * 23 พ.ย. 2569: เพดานบัญชีซ่อนอยู่ใต้เพดานเว็บ ระบบหยุดที่ 200 ขณะที่ Jarvis บอกเหลือ 964
+ * 1 ธ.ค. 2569: LBD ซื้อแพ็กเกจ JobBKK แยกจาก LBA เพดานรวมทั้งเว็บทำให้ใบ LBD กินโควต้าของ LBA จึงเลิกใช้เพดานรวม
  */
-export function dailyRemaining({ connectorCap, connectorToday, providerCap, platformToday }) {
-  if (providerCap != null) return { remaining: Math.max(0, providerCap - platformToday), cap: providerCap, used: platformToday, by: 'provider' };
-  return { remaining: Math.max(0, connectorCap - connectorToday), cap: connectorCap, used: connectorToday, by: 'connector' };
+export function dailyRemaining({ connectorCap, connectorToday }) {
+  const cap = Math.max(0, Number(connectorCap) || 0);
+  const used = Math.max(0, Number(connectorToday) || 0);
+  return { remaining: Math.max(0, cap - used), cap, used, by: 'connector' };
 }

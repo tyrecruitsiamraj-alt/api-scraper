@@ -35,7 +35,7 @@ export const STILL_NO_CONTACT_SQL = `
  * @param {object} connector  แถว connectors (getConnector) ของบัญชีที่เคยเปิดเรซูเม่เหล่านี้
  * @param {string[]} externalIds
  * @param {object} deps  { query, fillCandidateContacts, startRun, finishRun, touchRun, saveConnectorSession,
- *                         countScrapedToday, getProviderCap, platformScrapedToday, runtime }
+ *                         countScrapedToday, runtime }
  */
 export async function refreshJobthaiContacts(connector, externalIds, deps) {
   const { query, runtime = {} } = deps;
@@ -45,12 +45,9 @@ export async function refreshJobthaiContacts(connector, externalIds, deps) {
   const result = { asked: externalIds.length, todo: todo.length, opened: 0, phone: 0, email: 0, promoted: 0, still_hidden: 0, failed: 0 };
   if (!todo.length) return result;
 
-  const providerCap = await deps.getProviderCap(connector.platform);
   const daily = dailyRemaining({
     connectorCap: connector.daily_cap,
     connectorToday: await deps.countScrapedToday(connector.id),
-    providerCap,
-    platformToday: providerCap != null ? await deps.platformScrapedToday(connector.platform) : 0,
   });
   if (daily.remaining <= 0) {
     throw cooldownError(`รอคิว: โควต้าเปิดโปรไฟล์วันนี้เต็มแล้ว (${daily.used}/${daily.cap}) จะดึงเบอร์คืนต่อวันถัดไป`, nextQuotaReset(), { waiting: true });

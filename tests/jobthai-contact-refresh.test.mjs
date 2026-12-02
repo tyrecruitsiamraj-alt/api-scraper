@@ -21,8 +21,6 @@ function harness({ pages, remaining = 100 }) {
     touchRun: async () => {},
     saveConnectorSession: async () => {},
     countScrapedToday: async () => 1000 - remaining,
-    getProviderCap: async () => null,
-    platformScrapedToday: async () => 0,
     provider: {
       getSession: async () => ({ request: {}, browser: { close: async () => {} }, dumpState: async () => ({}) }),
       resumeDetailUrl: (id) => `https://www3.jobthai.com/resume/0,${id}.html`,
