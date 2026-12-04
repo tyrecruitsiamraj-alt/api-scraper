@@ -5,6 +5,7 @@ import { kickWorker } from './worker-kick';
 import { RESUME_UPLOADS_DDL } from '../../src/db/resume-uploads-ddl.js';
 import { LIST_FIELDS, TEXT_FIELDS, diffCandidate } from '../../src/core/resume-fields.js';
 import type { CandidateDiffRow } from '../../src/core/resume-fields.js';
+import { maskThaiIds } from '../../src/core/thai-id-mask.js';
 
 /**
  * อัปโหลดเรซูเม่ (เจ้าของ 12 พ.ย. 2569): เว็บเก็บไฟล์ + อ่านตัวหนังสือ PDF/Word ไว้ก่อน
@@ -157,6 +158,7 @@ export async function getUploadBatch(batchId: string): Promise<UploadRow[]> {
   const text = (v: unknown) => String(v ?? '').trim();
   return rows.map(({ parsed, current, work_raw, ...r }) => ({
     ...r,
+    read_text: maskThaiIds(r.read_text),
     works: (Array.isArray(work_raw) ? work_raw : []).map((w) => ({ position: text(w?.position), company: text(w?.company), period: text(w?.period ?? w?.year) })),
     diff: parsed ? diffCandidate(current, parsed) : [],
   }));

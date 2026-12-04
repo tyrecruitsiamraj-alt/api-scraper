@@ -22,6 +22,7 @@ import { imageRefFor, isImageOnly, jarvisImageUrl, postModeIssue } from '../../a
 import { normalizePosterLayout, normalizePosterStandard, posterFieldsForQuality, posterStandardFromFields, POSTER_TEMPLATE_ID, POSTER_TEMPLATE_VERSION, withPosterTemplate, buildPosterSvg } from '../../src/core/poster-template.js';
 import type { PosterLayout, PosterStandard } from '../../src/core/poster-template.js';
 import { evaluateResumeQualification } from '../../src/core/resume-qualification.js';
+import { maskThaiIds } from '../../src/core/thai-id-mask.js';
 import { selectPreferredScrapeWorker } from '../../src/core/worker-selection.js';
 import { dailyCapCeiling, effectiveDailyCapFor, needsWarmup } from '../../autopost/server/post-pacing.js';
 import { fbLimitCountSql, isRetiredReason, returnToPostingStatements } from '../../autopost/server/fb-limit-pause.js';
@@ -502,7 +503,8 @@ export async function getCandidate(id: string) {
   return {
     ...rows[0],
     sources,
-    assets,
+    // ข้อความ OCR ส่งไปหน้าเว็บทั้งก้อน (เปิด Console เห็น) — ปิดเลขบัตรประชาชน ในฐานยังเก็บครบ
+    assets: assets.map((a) => ({ ...a, extracted_text: maskThaiIds(a.extracted_text) })),
     activity,
     viewed_at: viewed?.occurred_at ?? null,
     viewed_by: viewed?.actor ?? null,
