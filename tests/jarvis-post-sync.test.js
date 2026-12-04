@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { postRoundFailureReason, syncJarvisPostOrders } from '../src/core/jarvis-post-sync.js';
+import { closedRowFix, postRoundFailureReason, syncJarvisPostOrders } from '../src/core/jarvis-post-sync.js';
 
 test('เหตุตีกลับ: รอบหมดเวลาก่อนถึงกลุ่มแรก เขียนเป็นภาษาคน', () => {
   const reason = postRoundFailureReason({ status: 'failed', error: 'WORKER_POST_JOB_MAX_MS exceeded (9780000ms) — killed' }, []);
@@ -27,13 +27,14 @@ function fakeDb({ runs, evidence, attempts = [] }) {
   const updates = [];
   const rowsOf = async (sql, params = []) => {
     if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
-      return [{ id: 'row-2', request_no: 'OPL6904054', created_at: '2026-10-29T06:58:00Z' }];
+      if (!sql.includes("x.status = 'in_progress'")) return [];
+      return [{ id: 'row-2', request_no: 'OPL6904054', created_at: '2026-10-29T06:58:00Z', next_at: null }];
     }
     if (sql.includes('FROM "so_autopost_apiscraper".post_run_queue')) return runs;
     if (sql.includes('AS n')) return [{ n: evidence }];
     if (sql.includes('FROM "so_autopost_apiscraper".run_logs l')) return attempts;
     if (sql.startsWith('UPDATE')) {
-      updates.push({ id: params[0], status: params[1], note: params[2] });
+      updates.push({ id: params[0], status: params[1], note: params[2], from: params[3] });
       return [{ id: params[0] }];
     }
     throw new Error(`unexpected sql: ${sql.slice(0, 60)}`);
@@ -45,7 +46,7 @@ test('มีหลักฐานโพสต์สำเร็จในรอ�
   const db = fakeDb({ runs: [{ run_id: 'run_b', status: 'running', error: null }], evidence: 1 });
   const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
   assert.deepEqual(r, { posted: ['OPL6904054'], rejected: [] });
-  assert.deepEqual(db.updates, [{ id: 'row-2', status: 'posted', note: null }]);
+  assert.deepEqual(db.updates, [{ id: 'row-2', status: 'posted', note: null, from: 'in_progress' }]);
 });
 
 test('ยังมีรอบรอคิว/กำลังทำ และยังไม่สำเร็จ → ไม่แตะ', async () => {
@@ -72,7 +73,8 @@ function fakeDbClicked({ finishedAt, clicked = 1 }) {
   const updates = [];
   const rowsOf = async (sql, params = []) => {
     if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
-      return [{ id: 'row-3', request_no: 'OPL6905033', created_at: '2026-11-09T01:59:00Z' }];
+      if (!sql.includes("x.status = 'in_progress'")) return [];
+      return [{ id: 'row-3', request_no: 'OPL6905033', created_at: '2026-11-09T01:59:00Z', next_at: null }];
     }
     if (sql.includes('FROM "so_autopost_apiscraper".post_run_queue')) {
       return [{ run_id: 'run_mw8mww7rw2jnjc', status: 'completed', error: null, finished_at: finishedAt }];
@@ -82,7 +84,7 @@ function fakeDbClicked({ finishedAt, clicked = 1 }) {
       return [{ group_id: '433203029287064', group_name: 'หางานขับรถ', level: 'success', message: 'โพสต์สำเร็จ' }];
     }
     if (sql.startsWith('UPDATE')) {
-      updates.push({ id: params[0], status: params[1], note: params[2] });
+      updates.push({ id: params[0], status: params[1], note: params[2], from: params[3] });
       return [{ id: params[0] }];
     }
     throw new Error(`unexpected sql: ${sql.slice(0, 60)}`);
@@ -102,4 +104,81 @@ test('กดโพสต์แล้วหาลิงก์ไม่เจอ�
   const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
   assert.deepEqual(r.rejected, ['OPL6905033']);
   assert.equal(db.updates[0].note, 'ตีกลับ: กดโพสต์แล้ว 1 กลุ่ม แต่หาโพสต์ในกลุ่มไม่เจอภายใน 24 ชม. (แอดมินอาจยังไม่อนุมัติหรือลบไปแล้ว)');
+});
+
+/**
+ * ใบที่ปิดแล้ว (เจ้าของ 4 ธ.ค. 2569 "ต่อไปห้ามให้ Status ไม่ตรงกันอีก")
+ * ข้อมูลหน้าตาแบบของจริง: 4 ธ.ค. มี 18 ใบ posted ที่ลิงก์ถูกล้างทีหลัง และ 4 ใบตีกลับแล้วแอดมินอนุมัติทีหลัง
+ */
+function fakeDbClosed(closed) {
+  const updates = [];
+  const seen = { sql: '', params: [] };
+  const rowsOf = async (sql, params = []) => {
+    if (sql.startsWith('UPDATE')) {
+      updates.push({ id: params[0], status: params[1], note: params[2], from: params[3] });
+      return [{ id: params[0] }];
+    }
+    if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
+      if (sql.includes("x.status = 'in_progress'")) return [];
+      seen.sql = sql;
+      seen.params = params;
+      return closed;
+    }
+    throw new Error(`unexpected sql: ${sql.slice(0, 60)}`);
+  };
+  return { rowsOf, updates, seen };
+}
+
+const hoursAgo = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+const posted = (over = {}) => ({
+  id: '6f1c2a0e-1111-4c5e-9d1a-2b7f0c9e1a01', request_no: 'SQ6909013', status: 'posted',
+  runs: 1, active: 0, last_finished: hoursAgo(30), links: 0, clicked: 5, ...over,
+});
+const rejected = (over = {}) => ({
+  id: '6f1c2a0e-2222-4c5e-9d1a-2b7f0c9e1a02', request_no: 'OPL6911018', status: 'rejected',
+  runs: 1, active: 0, last_finished: hoursAgo(80), links: 1, clicked: 1, ...over,
+});
+
+test('ใบปิดแล้ว: คำสั่งเดียว เฉพาะใบ posted กับใบที่ระบบนี้ตีกลับ ไม่เอาใบ Phone Box · รอบนับถึงก่อนแถวถัดไป', async () => {
+  const db = fakeDbClosed([]);
+  await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.match(db.seen.sql, /NOT x\.phone_box/);
+  assert.match(db.seen.sql, /x\.status = 'posted' OR \(x\.status = 'rejected' AND x\.notes LIKE \$1\)/);
+  assert.match(db.seen.sql, /o\.next_at IS NULL OR q\.created_at < o\.next_at/);
+  assert.match(db.seen.sql, /p\.run_id IN/);
+  assert.deepEqual(db.seen.params, ['ตีกลับ:%']);
+});
+
+test('ใบ posted ที่ตอนนี้ไม่มีลิงก์ของรอบตัวเอง รอบจบเกิน 24 ชม. → ตีกลับ บอกเหตุ', async () => {
+  const db = fakeDbClosed([posted()]);
+  const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.deepEqual(r, { posted: [], rejected: ['SQ6909013'] });
+  assert.equal(db.updates[0].from, 'posted');
+  assert.equal(db.updates[0].status, 'rejected');
+  assert.match(db.updates[0].note, /^ตีกลับ: ตรวจซ้ำแล้วไม่มีลิงก์โพสต์ของใบนี้สักกลุ่ม · กดโพสต์แล้ว 5 กลุ่ม/);
+});
+
+test('ใบ posted ไม่มีลิงก์ แต่รอบเพิ่งจบไม่ถึง 24 ชม. / ยังมีรอบค้าง / ยังมีลิงก์ / ไม่มีรอบของระบบนี้ → ไม่แตะ', () => {
+  assert.equal(closedRowFix(posted({ last_finished: hoursAgo(3) })), null);
+  assert.equal(closedRowFix(posted({ active: 1, last_finished: null })), null);
+  assert.equal(closedRowFix(posted({ links: 3 })), null);
+  assert.equal(closedRowFix(posted({ runs: 0 })), null);
+});
+
+test('ใบ posted ไม่เคยกดโพสต์สำเร็จสักกลุ่ม → ตีกลับว่าไม่มีกลุ่มที่โพสต์ได้', () => {
+  assert.match(closedRowFix(posted({ clicked: 0 })).note, /ไม่มีกลุ่มที่โพสต์ได้ในรอบนี้$/);
+});
+
+test('ใบที่ระบบนี้ตีกลับ แล้วเจอลิงก์ทีหลัง → posted เปลี่ยนหมายเหตุ', async () => {
+  const db = fakeDbClosed([rejected()]);
+  const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.deepEqual(r, { posted: ['OPL6911018'], rejected: [] });
+  assert.deepEqual(db.updates[0], {
+    id: '6f1c2a0e-2222-4c5e-9d1a-2b7f0c9e1a02', status: 'posted',
+    note: 'ตรวจซ้ำหลังตีกลับ: เจอโพสต์ในกลุ่มภายหลัง 1 กลุ่ม', from: 'rejected',
+  });
+});
+
+test('ใบที่ระบบนี้ตีกลับ ยังไม่เจอลิงก์ → คงตีกลับ', () => {
+  assert.equal(closedRowFix(rejected({ links: 0 })), null);
 });

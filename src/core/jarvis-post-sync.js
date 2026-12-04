@@ -3,7 +3,11 @@
  * - มีกลุ่มที่ได้ลิงก์โพสต์ → posted (เจ้าของ 9 พ.ย. 2569: สำเร็จ = มีลิงก์ให้กดดูได้ · เดิมนับแค่ "กดโพสต์สำเร็จ" ก็ posted)
  * - กดโพสต์แล้วแต่ยังหาโพสต์ในกลุ่มไม่เจอ → รอ 24 ชม. หลังรอบสุดท้ายจบ (เก็บคอมเมนต์รอบถัดไปอาจหาลิงก์เจอ) แล้วค่อยตีกลับ
  * - ทุกรอบจบแล้วไม่สำเร็จสักกลุ่ม → rejected พร้อม notes "ตีกลับ: เหตุ" ให้คนสั่งแก้แล้วสั่งใหม่
- * รอบของใบ = รอบโพสต์ของ job jv-<เลข> รวมรอบที่สลับบัญชีมาโพสต์แทน (assignment เลขใหม่ แต่ job เดิม)
+ * รอบของใบ = รอบโพสต์ของ job jv-<เลข> ที่สั่งหลังแถวนี้และก่อนแถวถัดไปของใบขอเดียวกัน (กด "สั่งใหม่" = แถวใหม่)
+ * รวมรอบที่สลับบัญชีมาโพสต์แทน (assignment เลขใหม่ แต่ job เดิม) · ลิงก์/การกดโพสต์นับเฉพาะของรอบเหล่านี้ (post_logs.run_id)
+ * เดิมนับลิงก์ของ job ทั้งหมดหลังเวลาสร้างแถว ลิงก์ของรอบแถวก่อนที่ยังวิ่งอยู่จึงทำให้แถวใหม่ขึ้น posted ทั้งที่รอบตัวเองไม่ได้ลิงก์
+ *
+ * ใบที่ปิดแล้ว (posted / ตีกลับโดยระบบนี้) ตรวจซ้ำทุกรอบไม่เกิน 30 วัน — reconcileClosedJarvisPostOrders
  *
  * นิยามเดียว ใช้สองที่: หน้าเว็บ (ตอนเปิดหน้า) และเครื่อง worker (ทุก 5 นาที) — Jarvis ไม่ได้ถามสถานะเอง
  * ใบขอเดียวกันมีได้หลายแถวใน Jarvis จึงแก้ทีละแถวด้วย id เท่านั้น
@@ -13,47 +17,39 @@
  */
 const UNCONFIRMED_GRACE_MS = 24 * 3_600_000;
 const NO_GROUP_POSTED = 'ไม่มีกลุ่มที่โพสต์ได้ในรอบนี้';
+/** ใบที่ระบบนี้ตีกลับขึ้นต้นด้วยคำนี้เสมอ — ใช้แยกจากใบที่คนใน Jarvis ตีกลับเอง (ห้ามเปลี่ยนคำโดยไม่แก้ตัวตรวจซ้ำ) */
+const AUTO_REJECT_PREFIX = 'ตีกลับ:';
+
+/** แถวใบสั่งโพสต์ข้อความใน Jarvis + เวลาสร้างแถวถัดไปของใบขอเดียวกัน (ขอบบนของรอบที่เป็นของแถวนี้) */
+const ORDER_ROWS_SQL = `
+  SELECT * FROM (
+    SELECT r.id::text AS id, r.request_no, r.status, r.notes, r.created_at,
+           lead(r.created_at) OVER (PARTITION BY r.request_no ORDER BY r.created_at) AS next_at,
+           COALESCE(to_jsonb(r)->'job_snapshot' ? 'phone_box_posts', false) AS phone_box
+      FROM "jarvis_rm".job_posting_requests r
+     WHERE COALESCE(NULLIF(to_jsonb(r)->>'request_type', ''), 'content') = 'content'
+       AND to_jsonb(r)->'job_snapshot' ? 'caption'
+       AND r.created_at > now() - interval '45 days'
+  ) x
+  WHERE x.created_at > now() - interval '30 days'`;
 
 export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
   if (!/^[A-Za-z0-9_-]+$/.test(autopostSchema)) throw new Error(`autopost schema ไม่ถูกต้อง: ${autopostSchema}`);
   const AP = `"${autopostSchema}"`;
-  const rows = await rowsOf(
-    `SELECT r.id::text AS id, r.request_no, r.created_at
-       FROM "jarvis_rm".job_posting_requests r
-      WHERE r.status = 'in_progress'
-        AND COALESCE(NULLIF(to_jsonb(r)->>'request_type', ''), 'content') = 'content'
-        AND to_jsonb(r)->'job_snapshot' ? 'caption'
-        AND r.created_at > now() - interval '30 days'`,
-  );
+  const rows = await rowsOf(`${ORDER_ROWS_SQL} AND x.status = 'in_progress'`);
   const result = { posted: [], rejected: [] };
   for (const row of rows) {
-    const jobId = `jv-${String(row.request_no).toLowerCase()}`;
-    const runs = await rowsOf(
-      `SELECT q.run_id, q.status, q.error, q.finished_at FROM ${AP}.post_run_queue q
-        WHERE q.created_at >= $2
-          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(q.assignment_ids::jsonb) a
-                        JOIN ${AP}.assignments asg ON asg.id = a
-                       WHERE asg.job_ids ? $1)
-        ORDER BY q.created_at DESC`,
-      [jobId, row.created_at],
-    );
+    const jobId = jobIdOf(row.request_no);
+    const runs = await runsOfRow(rowsOf, AP, jobId, row);
     if (!runs.length) continue;
     const runIds = runs.map((r) => r.run_id).filter(Boolean);
-    const evidence = await rowsOf(
-      `SELECT (SELECT count(*) FROM ${AP}.post_logs
-                WHERE job_id = $1 AND created_at >= $2 AND COALESCE(post_link, '') <> '') AS n,
-              (SELECT count(DISTINCT group_id) FROM ${AP}.run_logs
-                WHERE job_id = $1 AND created_at >= $2 AND level = 'success') AS clicked`,
-      [jobId, row.created_at],
-    );
-    if (Number(evidence[0]?.n ?? 0) > 0) {
-      if (await setRowStatus(rowsOf, row.id, 'posted', null)) result.posted.push(row.request_no);
+    const { links, clicked } = await evidenceOfRuns(rowsOf, AP, jobId, runIds);
+    if (links > 0) {
+      if (await setRowStatus(rowsOf, row.id, 'in_progress', 'posted', null)) result.posted.push(row.request_no);
       continue;
     }
     if (runs.some((r) => r.status === 'queued' || r.status === 'running')) continue;
-    const clicked = Number(evidence[0]?.clicked ?? 0);
-    const lastFinished = Math.max(0, ...runs.map((r) => (r.finished_at ? new Date(r.finished_at).getTime() : 0)));
-    if (clicked > 0 && Date.now() - lastFinished < UNCONFIRMED_GRACE_MS) continue;
+    if (clicked > 0 && Date.now() - lastFinishedMs(runs) < UNCONFIRMED_GRACE_MS) continue;
     const attempts = runIds.length
       ? await rowsOf(
         `SELECT l.group_id, g.name AS group_name, l.level, l.message
@@ -68,19 +64,125 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
     if (clicked > 0) parts.push(`กดโพสต์แล้ว ${clicked} กลุ่ม แต่หาโพสต์ในกลุ่มไม่เจอภายใน 24 ชม. (แอดมินอาจยังไม่อนุมัติหรือลบไปแล้ว)`);
     const reason = postRoundFailureReason(runs[0], attempts);
     if (!(clicked > 0 && reason === NO_GROUP_POSTED)) parts.push(reason);
-    const note = `ตีกลับ: ${parts.join(' · ')}`;
-    if (await setRowStatus(rowsOf, row.id, 'rejected', note)) result.rejected.push(row.request_no);
+    const note = `${AUTO_REJECT_PREFIX} ${parts.join(' · ')}`;
+    if (await setRowStatus(rowsOf, row.id, 'in_progress', 'rejected', note)) result.rejected.push(row.request_no);
+  }
+  const closed = await reconcileClosedJarvisPostOrders(rowsOf, AP);
+  result.posted.push(...closed.posted);
+  result.rejected.push(...closed.rejected);
+  return result;
+}
+
+/**
+ * ตรวจซ้ำใบที่ปิดแล้ว (เจ้าของ 4 ธ.ค. 2569 "ต่อไปห้ามให้ Status ไม่ตรงกันอีก")
+ * ตรวจ 4 ธ.ค.: 228 ใบของระบบนี้ใน 30 วัน ไม่ตรง 22 ใบ เพราะเดิมแก้แค่ใบที่ยัง in_progress
+ * - posted แต่ตอนนี้ไม่มีลิงก์ของรอบตัวเองสักกลุ่ม (18 ใบ: ลิงก์ที่จับได้ถูกล้างเพราะเป็นโพสต์ของงานอื่น
+ *   หรือเดิมนับลิงก์ของรอบแถวก่อน) → ตีกลับ เมื่อไม่มีรอบค้างและรอบสุดท้ายจบเกิน 24 ชม. (รอบเก็บคอมเมนต์ยังหาลิงก์ใหม่ได้)
+ * - ระบบนี้ตีกลับไปแล้ว แต่ภายหลังเจอลิงก์ (4 ใบ: แอดมินกลุ่มอนุมัติหลัง 24 ชม.) → posted
+ * ไม่แตะ: ใบของ Phone Box · ใบที่คนใน Jarvis ตีกลับเอง · ใบที่ไม่มีรอบโพสต์ของระบบนี้ (ระบบนี้ไม่ได้เป็นคนทำ)
+ * กลับไปกลับมาได้ตามของจริง: ตีกลับแล้วเจอลิงก์ทีหลังก็กลับเป็น posted
+ */
+export async function reconcileClosedJarvisPostOrders(rowsOf, AP) {
+  // คำสั่งเดียวทั้งชุด — worker เรียกใน transaction ทุก 5 นาที ห้ามยิงทีละใบ (ลองกับของจริง 4 ธ.ค.: 451 คำสั่ง 30 วิ)
+  const rows = await rowsOf(
+    `WITH o AS (
+       ${ORDER_ROWS_SQL} AND NOT x.phone_box
+         AND (x.status = 'posted' OR (x.status = 'rejected' AND x.notes LIKE $1))
+     ), runs AS (
+       SELECT o.id AS row_id, q.run_id, q.status, q.finished_at
+         FROM o JOIN ${AP}.post_run_queue q
+           ON q.created_at >= o.created_at AND (o.next_at IS NULL OR q.created_at < o.next_at)
+        WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(q.assignment_ids::jsonb) a
+                        JOIN ${AP}.assignments asg ON asg.id = a
+                       WHERE asg.job_ids ? ('jv-' || lower(o.request_no)))
+     )
+     SELECT o.id, o.request_no, o.status,
+            (SELECT count(*) FROM runs WHERE runs.row_id = o.id)::int AS runs,
+            (SELECT count(*) FROM runs WHERE runs.row_id = o.id AND runs.status IN ('queued', 'running'))::int AS active,
+            (SELECT max(runs.finished_at) FROM runs WHERE runs.row_id = o.id) AS last_finished,
+            (SELECT count(*) FROM ${AP}.post_logs p
+              WHERE p.job_id = 'jv-' || lower(o.request_no) AND COALESCE(p.post_link, '') <> ''
+                AND p.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS links,
+            (SELECT count(DISTINCT l.group_id) FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.level = 'success'
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS clicked
+       FROM o`,
+    [`${AUTO_REJECT_PREFIX}%`],
+  );
+  const result = { posted: [], rejected: [] };
+  const now = Date.now();
+  for (const row of rows) {
+    const fix = closedRowFix(row, now);
+    if (!fix) continue;
+    if (await setRowStatus(rowsOf, row.id, row.status, fix.status, fix.note)) result[fix.status].push(row.request_no);
   }
   return result;
 }
 
-async function setRowStatus(rowsOf, rowId, status, note) {
+/**
+ * ใบที่ปิดแล้วต้องเปลี่ยนเป็นอะไร (null = ตรงแล้ว / ยังตัดสินไม่ได้)
+ * @param {{ status: string, runs: number, active: number, last_finished: string | Date | null, links: number, clicked: number }} row
+ */
+export function closedRowFix(row, now = Date.now()) {
+  const runs = Number(row.runs) || 0;
+  const links = Number(row.links) || 0;
+  const clicked = Number(row.clicked) || 0;
+  if (runs === 0) return null;
+  if (row.status === 'rejected') {
+    return links > 0 ? { status: 'posted', note: `ตรวจซ้ำหลังตีกลับ: เจอโพสต์ในกลุ่มภายหลัง ${links} กลุ่ม` } : null;
+  }
+  if (row.status !== 'posted' || links > 0 || Number(row.active) > 0) return null;
+  const last = row.last_finished ? new Date(row.last_finished).getTime() : 0;
+  if (now - last < UNCONFIRMED_GRACE_MS) return null;
+  const why = clicked > 0
+    ? `กดโพสต์แล้ว ${clicked} กลุ่ม แต่หาโพสต์ในกลุ่มไม่เจอ (ลิงก์ที่จับได้ก่อนหน้าตรวจแล้วไม่ใช่โพสต์ของใบนี้)`
+    : NO_GROUP_POSTED;
+  return { status: 'rejected', note: `${AUTO_REJECT_PREFIX} ตรวจซ้ำแล้วไม่มีลิงก์โพสต์ของใบนี้สักกลุ่ม · ${why}` };
+}
+
+function jobIdOf(requestNo) {
+  return `jv-${String(requestNo).toLowerCase()}`;
+}
+
+function lastFinishedMs(runs) {
+  return Math.max(0, ...runs.map((r) => (r.finished_at ? new Date(r.finished_at).getTime() : 0)));
+}
+
+/** รอบโพสต์ของแถวนี้ ใหม่สุดก่อน */
+function runsOfRow(rowsOf, AP, jobId, row) {
+  return rowsOf(
+    `SELECT q.run_id, q.status, q.error, q.finished_at FROM ${AP}.post_run_queue q
+      WHERE q.created_at >= $2
+        AND ($3::timestamptz IS NULL OR q.created_at < $3::timestamptz)
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(q.assignment_ids::jsonb) a
+                      JOIN ${AP}.assignments asg ON asg.id = a
+                     WHERE asg.job_ids ? $1)
+      ORDER BY q.created_at DESC`,
+    [jobId, row.created_at, row.next_at ?? null],
+  );
+}
+
+/** ลิงก์โพสต์ (แถว post_logs ที่มีลิงก์) และจำนวนกลุ่มที่กดโพสต์สำเร็จ — เฉพาะรอบที่ให้มา */
+async function evidenceOfRuns(rowsOf, AP, jobId, runIds) {
+  if (!runIds.length) return { links: 0, clicked: 0 };
+  const rows = await rowsOf(
+    `SELECT (SELECT count(*) FROM ${AP}.post_logs
+              WHERE job_id = $1 AND run_id = ANY($2::text[]) AND COALESCE(post_link, '') <> '') AS n,
+            (SELECT count(DISTINCT group_id) FROM ${AP}.run_logs
+              WHERE job_id = $1 AND run_id = ANY($2::text[]) AND level = 'success') AS clicked`,
+    [jobId, runIds],
+  );
+  return { links: Number(rows[0]?.n ?? 0), clicked: Number(rows[0]?.clicked ?? 0) };
+}
+
+/** เปลี่ยนเฉพาะแถวที่สถานะยังเป็น from (มีคนแก้ใน Jarvis ระหว่างนี้ = ไม่ทับ) */
+async function setRowStatus(rowsOf, rowId, from, status, note) {
   const changed = await rowsOf(
     `UPDATE "jarvis_rm".job_posting_requests
         SET status = $2, notes = COALESCE($3, notes), updated_at = now()
-      WHERE id::text = $1 AND status = 'in_progress'
+      WHERE id::text = $1 AND status = $4
       RETURNING id`,
-    [rowId, status, note],
+    [rowId, status, note, from],
   );
   return changed.length > 0;
 }
