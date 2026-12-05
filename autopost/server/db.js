@@ -11,6 +11,7 @@ const {
 } = require('./fb-limit-pause');
 const contentStatus = require('./post-content-status');
 const { stopCodeForText, stopReasonLine } = require('./post-stop');
+const { NETWORK_ERROR_PG, NETWORK_BACKOFF_MINUTES } = require('./network-error');
 /** โพสต์เก่าที่พ่วงไปเช็กแท็บ "เนื้อหาของคุณ" ต่อบัญชีต่อรอบเก็บคอมเมนต์ (0 = ปิด) */
 const STATUS_CHECK_PER_USER = Math.max(0, Math.min(20, Number(process.env.STATUS_CHECK_PER_USER ?? 5)));
 const { dailyCapCeiling, effectiveDailyCapFor, dailyStartOffsetMin, bangkokDay, needsWarmup, warmupStartOffsetMin } = require('./post-pacing');
@@ -26,6 +27,17 @@ if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(CANDIDATE_SCHEMA)) {
 }
 const CANDIDATE = `"${CANDIDATE_SCHEMA}"`;
 
+/** ค่าตั้งของทุก connection: รอล็อกไม่เกิน 10 วิ · transaction ที่เปิดค้างเฉย ๆ เกิน 2 นาทีถูกตัด */
+const POOL_SESSION_OPTIONS = '-c lock_timeout=10000 -c idle_in_transaction_session_timeout=120000';
+/**
+ * เพิ่มตาราง/คอลัมน์/ดัชนีแบบ IF NOT EXISTS — ทำครั้งเดียวต่อ process (เจ้าของสั่งแก้ 5 ธ.ค. 2569)
+ * เดิมเครื่องโพสต์สั่ง ALTER TABLE users/post_run_queue ซ้ำทุก 5 วิตอนรับงาน ALTER ต้องล็อกทั้งตารางแม้คอลัมน์มีแล้ว
+ * มีใครถือตารางค้าง = ALTER รอ แล้วทุกคำสั่งที่อ่านตารางนั้นต่อคิวตามจนช่องต่อฐานเต็ม
+ * ทำแล้วจำไว้ · รอล็อกไม่เกิน 3 วิ ไม่ได้ = โยน error ให้ผู้เรียกเห็น รอบหน้าลองใหม่
+ */
+const { DDL_LOCK_TIMEOUT, isIdempotentDdl } = require('./ddl-once');
+const ddlDone = new Set();
+
 let pool = null;
 
 function getPool() {
@@ -36,6 +48,8 @@ function getPool() {
     pool = new Pool({
       connectionString: DATABASE_URL,
       ssl: DATABASE_URL.includes('sslmode=require') ? { rejectUnauthorized: false } : false,
+      // ฐานใช้ร่วมกับ Jarvis และระบบอื่น — ห้ามรอล็อกไม่มีกำหนด ห้ามค้าง transaction (24 พ.ย. 2569 ล็อกค้างทั้งบริษัทเข้า Jarvis ไม่ได้)
+      options: POOL_SESSION_OPTIONS,
     });
     pool.on('error', (err) => {
       console.error('[db] pool idle client error:', err?.message || err);
@@ -45,13 +59,18 @@ function getPool() {
 }
 
 async function query(sql, params = []) {
+  const once = isIdempotentDdl(sql, params);
+  if (once && ddlDone.has(sql)) return { rows: [], rowCount: 0, command: 'SKIPPED' };
   const client = await getPool().connect();
   try {
     const schemaName = SCHEMA.includes('-') ? `"${SCHEMA}"` : SCHEMA;
     await client.query(`SET search_path TO ${schemaName}`);
+    if (once) await client.query(`SET lock_timeout = '${DDL_LOCK_TIMEOUT}'`);
     const result = await client.query(sql, params);
+    if (once) ddlDone.add(sql);
     return result;
   } finally {
+    if (once) await client.query('RESET lock_timeout').catch(() => {});
     client.release();
   }
 }
@@ -3258,6 +3277,21 @@ async function enqueueRecentCollectJobs({ start_date, end_date, requested_by = '
   await ensureVerificationColumns();
   const { rows: blockedRows } = await query(`SELECT id FROM users WHERE needs_verification_since IS NOT NULL`);
   const needsVerification = new Set(blockedRows.map((r) => String(r.id)));
+  // บัญชีที่พักเพราะ Facebook จำกัด/เลิกใช้ ไม่เปิด Facebook เก็บคอมเมนต์ (ตรวจระบบ 5 ธ.ค. 2569: 117 รอบใน 14 วัน
+  // รอบเก็บคอมเมนต์ตอบคอมเมนต์และคอมเมนต์แคปชันด้วย บัญชีที่ควรพักจึงยังเคลื่อนไหวบน Facebook)
+  await ensureUsersPostControlColumns();
+  const { rows: pausedRows } = await query(`SELECT id FROM users WHERE paused_until > NOW()`);
+  const paused = new Set(pausedRows.map((r) => String(r.id)));
+  // รอบล่าสุดของบัญชีล้มเพราะเครื่องเข้าเว็บไม่ได้ (เช่น ใบรับรองไม่ผ่าน) ไม่นานมานี้ → เว้นก่อน ไม่สั่งรอบใหม่ให้ล้มซ้ำทุกรอบ
+  const { rows: netRows } = await query(
+    `SELECT user_id FROM (
+       SELECT DISTINCT ON (user_id) user_id, status, error, COALESCE(finished_at, updated_at, created_at) AS at
+         FROM collect_run_queue ORDER BY user_id, created_at DESC
+     ) last
+     WHERE status = 'failed' AND at > NOW() - make_interval(mins => $1::int) AND error ~ $2`,
+    [NETWORK_BACKOFF_MINUTES, NETWORK_ERROR_PG]
+  );
+  const networkDown = new Set(netRows.map((r) => String(r.user_id)));
   const queued = [];
   const skipped = [];
   for (const u of users) {
@@ -3269,6 +3303,14 @@ async function enqueueRecentCollectJobs({ start_date, end_date, requested_by = '
     }
     if (needsVerification.has(uid)) {
       skipped.push({ user_id: uid, reason: 'needs_verification' });
+      continue;
+    }
+    if (paused.has(uid)) {
+      skipped.push({ user_id: uid, reason: 'paused' });
+      continue;
+    }
+    if (networkDown.has(uid)) {
+      skipped.push({ user_id: uid, reason: 'network_error_backoff' });
       continue;
     }
     try {
@@ -3308,6 +3350,7 @@ async function enqueueRecentCollectJobs({ start_date, end_date, requested_by = '
 async function claimNextCollectRunJob(workerId, runId) {
   await ensureCollectRunQueueTable();
   await ensureVerificationColumns();
+  await ensureUsersPostControlColumns();
   const wid = String(workerId || '').trim() || 'worker';
   const rid = String(runId || '').trim() || null;
   const { rows } = await query(
@@ -3332,6 +3375,10 @@ async function claimNextCollectRunJob(workerId, runId) {
          /** บัญชีที่ติดยืนยันตัวตน ข้ามไปจนกว่าจะมีคนยืนยันแล้วมีรอบผ่าน (ล็อกอินซ้ำตอนติดเสี่ยงโดนล็อก) */
          AND NOT EXISTS (
            SELECT 1 FROM users u WHERE u.id = c.user_id AND u.needs_verification_since IS NOT NULL
+         )
+         /** บัญชีที่พักเพราะ Facebook จำกัด/เลิกใช้ ไม่เปิด Facebook จนพ้นพัก (รวมงานที่คนกดสั่งเอง) */
+         AND NOT EXISTS (
+           SELECT 1 FROM users u WHERE u.id = c.user_id AND u.paused_until > NOW()
          )
        ORDER BY c.created_at ASC
        LIMIT 1

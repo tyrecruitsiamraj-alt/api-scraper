@@ -7,7 +7,7 @@
  * รวมรอบที่สลับบัญชีมาโพสต์แทน (assignment เลขใหม่ แต่ job เดิม) · ลิงก์/การกดโพสต์นับเฉพาะของรอบเหล่านี้ (post_logs.run_id)
  * เดิมนับลิงก์ของ job ทั้งหมดหลังเวลาสร้างแถว ลิงก์ของรอบแถวก่อนที่ยังวิ่งอยู่จึงทำให้แถวใหม่ขึ้น posted ทั้งที่รอบตัวเองไม่ได้ลิงก์
  *
- * ใบที่ปิดแล้ว (posted / ตีกลับโดยระบบนี้) ตรวจซ้ำทุกรอบไม่เกิน 30 วัน — reconcileClosedJarvisPostOrders
+ * ใบที่ปิดแล้ว (posted / ตีกลับโดยระบบนี้) ตรวจซ้ำทุกรอบไม่เกิน 30 วัน — planClosedJarvisPostFixes
  *
  * นิยามเดียว ใช้สองที่: หน้าเว็บ (ตอนเปิดหน้า) และเครื่อง worker (ทุก 5 นาที) — Jarvis ไม่ได้ถามสถานะเอง
  * ใบขอเดียวกันมีได้หลายแถวใน Jarvis จึงแก้ทีละแถวด้วย id เท่านั้น
@@ -36,8 +36,13 @@ const ORDER_ROWS_SQL = `
 export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
   if (!/^[A-Za-z0-9_-]+$/.test(autopostSchema)) throw new Error(`autopost schema ไม่ถูกต้อง: ${autopostSchema}`);
   const AP = `"${autopostSchema}"`;
+  // worker เรียกใน transaction ที่ถือ advisory lock — ห้ามรอล็อกแถว Jarvis นาน (24 พ.ย. 2569 ล็อกค้างทั้งบริษัทเข้า Jarvis ไม่ได้)
+  // นอก transaction (หน้าเว็บ) SET LOCAL ไม่มีผล แค่ Postgres เตือน — pool ฝั่งเว็บตั้ง statement_timeout ไว้แล้ว
+  await rowsOf(`SET LOCAL lock_timeout = '3s'`);
+  await rowsOf(`SET LOCAL statement_timeout = '60s'`);
   const rows = await rowsOf(`${ORDER_ROWS_SQL} AND x.status = 'in_progress'`);
-  const result = { posted: [], rejected: [] };
+  /** อ่านให้ครบก่อน แล้วค่อยเขียนทีเดียวท้ายสุด — แถว Jarvis ถูกล็อกแค่ช่วงเขียนสั้น ๆ ก่อน COMMIT */
+  const plan = [];
   for (const row of rows) {
     const jobId = jobIdOf(row.request_no);
     const runs = await runsOfRow(rowsOf, AP, jobId, row);
@@ -45,7 +50,7 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
     const runIds = runs.map((r) => r.run_id).filter(Boolean);
     const { links, clicked } = await evidenceOfRuns(rowsOf, AP, jobId, runIds);
     if (links > 0) {
-      if (await setRowStatus(rowsOf, row.id, 'in_progress', 'posted', null)) result.posted.push(row.request_no);
+      plan.push({ row, from: 'in_progress', status: 'posted', note: null });
       continue;
     }
     if (runs.some((r) => r.status === 'queued' || r.status === 'running')) continue;
@@ -65,11 +70,13 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
     const reason = postRoundFailureReason(runs[0], attempts);
     if (!(clicked > 0 && reason === NO_GROUP_POSTED)) parts.push(reason);
     const note = `${AUTO_REJECT_PREFIX} ${parts.join(' · ')}`;
-    if (await setRowStatus(rowsOf, row.id, 'in_progress', 'rejected', note)) result.rejected.push(row.request_no);
+    plan.push({ row, from: 'in_progress', status: 'rejected', note });
   }
-  const closed = await reconcileClosedJarvisPostOrders(rowsOf, AP);
-  result.posted.push(...closed.posted);
-  result.rejected.push(...closed.rejected);
+  plan.push(...(await planClosedJarvisPostFixes(rowsOf, AP)));
+  const result = { posted: [], rejected: [] };
+  for (const p of plan) {
+    if (await setRowStatus(rowsOf, p.row.id, p.from, p.status, p.note)) result[p.status].push(p.row.request_no);
+  }
   return result;
 }
 
@@ -82,7 +89,7 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
  * ไม่แตะ: ใบของ Phone Box · ใบที่คนใน Jarvis ตีกลับเอง · ใบที่ไม่มีรอบโพสต์ของระบบนี้ (ระบบนี้ไม่ได้เป็นคนทำ)
  * กลับไปกลับมาได้ตามของจริง: ตีกลับแล้วเจอลิงก์ทีหลังก็กลับเป็น posted
  */
-export async function reconcileClosedJarvisPostOrders(rowsOf, AP) {
+export async function planClosedJarvisPostFixes(rowsOf, AP) {
   // คำสั่งเดียวทั้งชุด — worker เรียกใน transaction ทุก 5 นาที ห้ามยิงทีละใบ (ลองกับของจริง 4 ธ.ค.: 451 คำสั่ง 30 วิ)
   const rows = await rowsOf(
     `WITH o AS (
@@ -109,14 +116,13 @@ export async function reconcileClosedJarvisPostOrders(rowsOf, AP) {
        FROM o`,
     [`${AUTO_REJECT_PREFIX}%`],
   );
-  const result = { posted: [], rejected: [] };
   const now = Date.now();
+  const plan = [];
   for (const row of rows) {
     const fix = closedRowFix(row, now);
-    if (!fix) continue;
-    if (await setRowStatus(rowsOf, row.id, row.status, fix.status, fix.note)) result[fix.status].push(row.request_no);
+    if (fix) plan.push({ row, from: row.status, status: fix.status, note: fix.note });
   }
-  return result;
+  return plan;
 }
 
 /**

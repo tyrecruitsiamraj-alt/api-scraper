@@ -11,6 +11,8 @@
  * บังคับกลับไปใช้ HTTP ได้ด้วย WORKER_USE_HTTP_API=1
  */
 
+const { isNetworkError, takeNetworkAlertSlot, networkAlertText } = require('./network-error');
+
 function shouldUseLocalWorkerApi(env = process.env) {
   return Boolean(String(env.DATABASE_URL || '').trim()) && String(env.WORKER_USE_HTTP_API || '').trim() !== '1';
 }
@@ -186,6 +188,10 @@ function createLocalWorkerApi({ db, workerId, workerName = null, env = process.e
         error: body?.error || null,
       });
       if (!row) throw new Error('job not found');
+      // ตรวจระบบ 5 ธ.ค. 2569: เก็บคอมเมนต์ล้มเพราะเครื่องเข้า facebook.com ไม่ได้ 258 ครั้งใน 3 วันโดยไม่มีใครรู้
+      if (row.status === 'failed' && sendAlert && isNetworkError(row.error) && takeNetworkAlertSlot()) {
+        sendAlert(networkAlertText(nameOf(body) || row.worker_id, 'เก็บคอมเมนต์ Facebook', row.error)).catch(() => {});
+      }
       return { ok: true, job: row };
     },
 

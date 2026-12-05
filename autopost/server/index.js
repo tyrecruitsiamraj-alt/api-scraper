@@ -26,12 +26,13 @@ app.use((req, res, next) => {
  * ประตูเข้า (Access gate) — ปิดรูรั่วที่ AUTO-POST UI เปิดโล่งบน Vercel (ใครรู้ URL ก็สั่งโพสต์/เห็นบัญชีได้)
  * เปิดใช้เมื่อ AUTOPOST_ACCESS_TOKEN ถูกตั้ง (ไม่ตั้ง = เปิดเหมือนเดิม กันของเก่าพัง)
  * ผ่านได้เมื่อ: header x-autopost-token, cookie ap_access, หรือ ?access_token= (จะ set cookie แล้ว redirect ทิ้ง query)
- * ยกเว้น: health check, /api/worker/* (มี POST_WORKER_TOKEN เอง), /api/run-logs (บอทส่ง log กลับ)
+ * ยกเว้น: health check, /api/worker/* (มี POST_WORKER_TOKEN เอง), POST /api/run-logs จากบอท (worker token หรือเครื่องเดียวกัน)
+ * ตรวจระบบ 5 ธ.ค. 2569: เดิมยกเว้น /api/run-logs ทุก method คนนอกอ่านบันทึกโพสต์ทั้งตารางและเขียนบันทึกปลอมลงฐานได้
  * console (Next.js/Azure AD) ฝัง iframe src ด้วย ?access_token=<token> จาก env ฝั่ง server → เฉพาะคนล็อกอินแล้วเข้าถึง
  */
 const AUTOPOST_ACCESS_TOKEN = String(process.env.AUTOPOST_ACCESS_TOKEN || '').trim();
 const ACCESS_COOKIE = 'ap_access';
-const ACCESS_GATE_EXEMPT = /^\/api\/(health|fb-session-health|worker\/|run-logs)/;
+const ACCESS_GATE_EXEMPT = /^\/api\/(health|fb-session-health|worker\/)/;
 
 function parseCookies(req) {
   const raw = String(req.headers.cookie || '');
@@ -50,6 +51,8 @@ app.use((req, res, next) => {
   if (ACCESS_GATE_EXEMPT.test(p)) return next();
   // Worker (Playwright) ส่งลิงก์โพสต์กลับมาที่นี่เมื่อเขียน DB ตรงไม่ได้ — ใช้ POST_WORKER_TOKEN แทน access token
   if (req.method === 'POST' && p === '/api/post-logs' && isValidPostWorkerToken(req)) return next();
+  // บอทส่ง log กลับ (ตอนเขียนฐานตรงไม่ได้): ต้องมี worker token หรือยิงจากเครื่องเดียวกัน (RUN_LOG_API_URL ค่าเริ่ม localhost)
+  if (req.method === 'POST' && p === '/api/run-logs' && (isValidPostWorkerToken(req) || isLoopbackRequest(req))) return next();
   // ตัวเก็บคอมเมนต์ส่งยอดไลก์/คอมเมนต์/แชร์กลับมาที่นี่ด้วย worker token (handler ตรวจ token ซ้ำอีกชั้น)
   if (req.method === 'PATCH' && /^\/api\/post-logs\/[^/]+\/(collect-result|found-link|content-status)$/.test(p) && isValidPostWorkerToken(req)) return next();
 
@@ -1525,6 +1528,12 @@ function requirePostWorkerToken(req, res) {
     return false;
   }
   return true;
+}
+
+/** ยิงมาจากเครื่องเดียวกัน — ดูจาก socket จริง ไม่เชื่อ header (X-Forwarded-For ปลอมได้) */
+function isLoopbackRequest(req) {
+  const a = String(req.socket?.remoteAddress || '');
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
 
 function isValidPostWorkerToken(req) {

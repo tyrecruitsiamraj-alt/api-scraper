@@ -159,26 +159,33 @@ export function stuckScrapeAction(row = {}) {
  * เดิมเขียนผลครั้งเดียวตอนค้นจบ แล้วจำนวนจริงเปลี่ยนทีหลัง (ล้างอีเมลตัวอย่าง · ลบคนที่ติดต่อไม่ได้ · ดึงเบอร์คืน)
  * ใบจึงค้าง "ได้ครบ 20/20" ทั้งที่เหลือ 5 คน (OPL6908045) · 31 ใบเลขไม่ตรงในวันที่ตรวจ
  * ตัวนี้เลือกเฉพาะใบล่าสุดที่ปิดแล้วด้วยผลการค้น (ได้ครบ / เจอบางส่วน / ตีกลับเพราะไม่เจอ) และไม่มีงานค้นค้างอยู่
- * ใบที่ตีกลับด้วยเหตุอื่น (บัญชีหมดอายุ · ยกเลิกคิว) ไม่แตะ
+ * ใบที่ตีกลับเพราะเครื่อง/เว็บมีปัญหา ดูด้วย แต่เปลี่ยนเฉพาะเมื่อมีคนผ่านเกณฑ์ (ใบที่ยกเลิกคิวไม่แตะ — คนตัดสินให้หยุดแล้ว)
+ * ที่เจอตั้งแต่สั่งใบนี้ (qualified_since) — ตรวจระบบ 5 ธ.ค. 2569: ใบตีกลับเพราะเครื่องพังค้าง "ไม่สำเร็จ" ตลอดไป
+ * ทั้งที่รอบนั้นได้คนไปแล้วบางส่วน หรือมีคนกด "รันตอนนี้" จนได้ครบทีหลัง
+ * ไม่นับคนที่เจอก่อนสั่งใบนี้ (ของใบเก่าเลขเดียวกัน) กันใบที่ไม่ได้ค้นจริงกลายเป็นได้คน
  */
 export const RESULT_NOTE_RE = /^(ได้ครบ:|เจอบางส่วน:|ตีกลับ: ค้นครบทุกคำแล้ว)/;
+const AUTO_REJECT_PREFIX = 'ตีกลับ:';
 export const CLOSED_JARVIS_RESULTS_SQL = `WITH latest AS (
-    SELECT DISTINCT ON (r.request_no) r.id, r.request_no, r.status, r.notes
+    SELECT DISTINCT ON (r.request_no) r.id, r.request_no, r.status, r.notes, r.created_at
       FROM "jarvis_rm".job_posting_requests r
      WHERE to_jsonb(r)->>'request_type' = 'scraping'
+       AND r.created_at > now() - interval '60 days'
      ORDER BY r.request_no, r.created_at DESC)
   SELECT l.id::text AS req_id, l.request_no, l.status, l.notes,
          COALESCE(NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified')::int AS qualified,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review')::int AS waiting
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review')::int AS waiting,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= l.created_at)::int AS qualified_since,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= l.created_at)::int AS waiting_since
     FROM latest l
     JOIN scrape_tasks t ON t.source_request_no = l.request_no
     LEFT JOIN scrape_task_candidates c ON c.task_id = t.id
    WHERE l.status IN ('completed', 'rejected')
-     AND (l.notes LIKE 'ได้ครบ:%' OR l.notes LIKE 'เจอบางส่วน:%' OR l.notes LIKE 'ตีกลับ: ค้นครบทุกคำแล้ว%')
+     AND (l.notes LIKE 'ได้ครบ:%' OR l.notes LIKE 'เจอบางส่วน:%' OR (l.status = 'rejected' AND l.notes LIKE '${AUTO_REJECT_PREFIX}%'))
      AND t.status NOT IN ('running', 'queued')
      AND NOT EXISTS (SELECT 1 FROM work_queue w WHERE w.ref_id = t.id::text AND w.type = 'scrape' AND w.status IN ('queued', 'running'))
-   GROUP BY l.id, l.request_no, l.status, l.notes, t.id`;
+   GROUP BY l.id, l.request_no, l.status, l.notes, l.created_at, t.id`;
 
 /** $1 = Jarvis row id · $2 status · $3 notes · $4 notes เดิม (เขียนเฉพาะเมื่อไม่มีใครแก้ระหว่างอ่านกับเขียน) */
 export const REFRESH_JARVIS_RESULT_SQL = `UPDATE "jarvis_rm".job_posting_requests
@@ -188,7 +195,14 @@ export const REFRESH_JARVIS_RESULT_SQL = `UPDATE "jarvis_rm".job_posting_request
 
 /** ผลที่ควรเป็นตามจำนวนจริง · null = ตรงอยู่แล้วหรือไม่ใช่ใบที่ปิดด้วยผลการค้น */
 export function refreshedJarvisResult(row = {}) {
-  if (!RESULT_NOTE_RE.test(String(row.notes ?? ''))) return null;
+  const notes = String(row.notes ?? '');
+  if (!RESULT_NOTE_RE.test(notes)) {
+    // ตีกลับด้วยเหตุอื่น: เปลี่ยนเมื่อใบนี้ได้คนผ่านเกณฑ์จริงแล้วเท่านั้น ไม่งั้นคงเหตุเดิมไว้ให้คนสั่งอ่าน
+    // ใบที่ยกเลิกคิว (คนสั่งหยุด หรือบัญชีหมดอายุ) = คนตัดสินแล้วว่าไม่ค้นต่อ คงตีกลับไว้ ไม่เปลี่ยนให้
+    if (row.status !== 'rejected' || !notes.startsWith(AUTO_REJECT_PREFIX) || notes.includes('ยกเลิกคิว')) return null;
+    if (!(Number(row.qualified_since) > 0)) return null;
+    return scrapeOutcome({ target: row.target, qualified: row.qualified_since, waiting: row.waiting_since });
+  }
   const out = scrapeOutcome(row);
   if (out.status === row.status && out.notes === row.notes) return null;
   return out;

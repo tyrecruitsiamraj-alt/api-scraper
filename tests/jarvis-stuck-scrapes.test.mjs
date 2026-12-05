@@ -76,9 +76,27 @@ test('a closed Jarvis result is rewritten from the real counts when they change'
 test('only closed orders with no scrape job waiting or running are rewritten, guarded by the old note', async () => {
   const { CLOSED_JARVIS_RESULTS_SQL, REFRESH_JARVIS_RESULT_SQL } = await import('../src/core/jarvis-scrape-status.js');
   assert.match(CLOSED_JARVIS_RESULTS_SQL, /l\.status IN \('completed', 'rejected'\)/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /c\.first_matched_at >= l\.created_at/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /l\.status = 'rejected' AND l\.notes LIKE 'ตีกลับ:%'/);
   assert.match(CLOSED_JARVIS_RESULTS_SQL, /t\.status NOT IN \('running', 'queued'\)/);
   assert.match(CLOSED_JARVIS_RESULTS_SQL, /NOT EXISTS \(SELECT 1 FROM work_queue w WHERE w\.ref_id = t\.id::text AND w\.type = 'scrape' AND w\.status IN \('queued', 'running'\)\)/);
   assert.match(REFRESH_JARVIS_RESULT_SQL, /WHERE id::text = \$1 AND notes = \$4 AND status IN \('completed', 'rejected'\)/);
   const src = fs.readFileSync(new URL('../workers/runner.js', import.meta.url), 'utf8');
   assert.match(src, /await recoverStuckJarvisScrapes\(\);\s*await refreshJarvisResults\(\);/);
+});
+
+test('ใบที่ตีกลับเพราะเครื่องพัง แต่ใบนี้ได้คนผ่านเกณฑ์แล้ว → เปลี่ยนเป็นผลจริง · ยังไม่ได้ใคร/คนของใบเก่า → คงเดิม', async () => {
+  const { refreshedJarvisResult } = await import('../src/core/jarvis-scrape-status.js');
+  const failed = { status: 'rejected', notes: 'ตีกลับ: เครื่องค้นหาเข้าเว็บหางานไม่ได้ ลองใหม่ภายหลัง', target: 20 };
+  assert.deepEqual(
+    refreshedJarvisResult({ ...failed, qualified: 12, waiting: 2, qualified_since: 12, waiting_since: 2 }),
+    { status: 'completed', label: 'เจอบางส่วน', notes: 'เจอบางส่วน: ผ่านเกณฑ์ 12/20 คน · รอตรวจอีก 2 คน' },
+  );
+  assert.equal(refreshedJarvisResult({ ...failed, qualified: 20, qualified_since: 20 }).notes, 'ได้ครบ: ผ่านเกณฑ์ 20/20 คน');
+  assert.equal(refreshedJarvisResult({ ...failed, qualified: 5, waiting: 0, qualified_since: 0, waiting_since: 0 }), null);
+  // ยกเลิกคิว (คนสั่งหยุด / บัญชีหมดอายุ) ไม่แตะ แม้ได้คนไปบางส่วน
+  assert.equal(refreshedJarvisResult({ status: 'rejected', notes: 'ตีกลับ: ยกเลิกคิว LBD แล้ว ไม่ค้นต่อ ถ้ายังต้องการให้สั่ง Scrap ใหม่', target: 20, qualified_since: 2 }), null);
+  assert.equal(refreshedJarvisResult({ status: 'rejected', notes: 'ตีกลับ: บัญชี JobThai ของ LBD หมดอายุ ยกเลิกคิวแล้ว สั่ง Scrap ใหม่ได้เมื่อมีบัญชีที่ใช้ได้', target: 20, qualified_since: 1 }), null);
+  // คนในระบบตีกลับเอง (ไม่ขึ้นต้นด้วย ตีกลับ:) ไม่แตะ
+  assert.equal(refreshedJarvisResult({ status: 'rejected', notes: 'ยกเลิกโดยผู้สั่ง', target: 20, qualified_since: 9 }), null);
 });

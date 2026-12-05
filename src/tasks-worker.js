@@ -44,6 +44,8 @@ import { filterZeroYieldExpansionTerms } from './core/scrape-failure-learning.js
 import { isZeroYieldRound, zeroYieldNote } from './core/zero-yield.js';
 import { bankLimit, matchBankCandidates, webSearchTarget } from './core/candidate-bank.js';
 import { isNetworkError, networkRetryAt } from './core/scrape-task-result.js';
+import { sendAlert } from './core/alert.js';
+import { hostname } from 'node:os';
 
 /**
  * Tasks worker — runs queued/due tasks as a full auto pipeline with live phases:
@@ -156,6 +158,26 @@ function bangkokTime(iso) {
   return new Date(iso).toLocaleString('th-TH', {
     timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   });
+}
+
+/**
+ * เครื่องเข้าเว็บหางานไม่ได้ → แจ้งคนดูแลเครื่อง ไม่เกิน 1 ครั้งต่อ 2 ชม. ต่อ process (ตรวจระบบ 5 ธ.ค. 2569)
+ * งานรอคิวแล้วลองใหม่เองทุก 30 นาทีอยู่แล้ว แต่ไม่มีใครรู้ว่าเครื่องมีปัญหา: 3–4 ธ.ค. ล้ม 382 รอบเพราะ
+ * ERR_CERT_AUTHORITY_INVALID (เน็ต/โปรแกรมบนเครื่องดักเว็บ https) ต้องมีคนไปแก้ที่เครื่อง
+ */
+const NETWORK_ALERT_EVERY_MS = 2 * 3_600_000;
+let lastNetworkAlertAt = 0;
+function alertNetworkDown(platform, rawError) {
+  if (Date.now() - lastNetworkAlertAt < NETWORK_ALERT_EVERY_MS) return;
+  lastNetworkAlertAt = Date.now();
+  const machine = process.env.WORKER_NAME || hostname();
+  const first = String(rawError ?? '').split('\n')[0].slice(0, 160);
+  sendAlert(
+    `⚠️ เครื่อง ${machine} เข้าเว็บหางาน (${platform}) ไม่ได้ งานค้นหาคนรอคิวอยู่\n` +
+    `สาเหตุ: ${first}\n` +
+    'ให้คนที่เครื่องเช็ก: เน็ต/Wi-Fi ที่ต่ออยู่ · โปรแกรมกันไวรัสหรือ proxy ที่ดักเว็บ https · วันเวลาของเครื่อง\n' +
+    'ระบบลองใหม่เองทุก 30 นาที (แจ้งซ้ำไม่เกินทุก 2 ชม.)',
+  ).catch(() => {});
 }
 
 export async function runTask(t, runtime) {
@@ -341,6 +363,7 @@ export async function runTask(t, runtime) {
     const error = `รอคิว: เครื่องค้นหาเข้าเว็บหางานไม่ได้ จะลองใหม่เอง ${bangkokTime(retryAt.toISOString())}`;
     await finishTask(t.id, { status: 'queued', phase: 'idle', runId: r.runId, error });
     console.log(`  ${t.name}: ${error} (${String(r.error).split('\n')[0].slice(0, 120)})`);
+    alertNetworkDown(connector.platform, r.error);
     return { status: 'error', runStatus: 'offline', cooldownUntil: retryAt.toISOString(), error, runId: r.runId, taskId: t.id };
   }
   if (r.status === 'failed' || r.status === 'cooldown') {

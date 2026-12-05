@@ -34,7 +34,11 @@ export async function runLog(data: Omit<RunLogData, 'run_id'>): Promise<void> {
   try {
     await fetch(`${API_URL}/api/run-logs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // server ไม่รับ log จากคนนอกแล้ว (5 ธ.ค. 2569) — ส่ง worker token ไปด้วยเมื่อไม่ได้ยิงเข้าเครื่องเดียวกัน
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.POST_WORKER_TOKEN ? { 'x-worker-token': process.env.POST_WORKER_TOKEN } : {}),
+      },
       body: JSON.stringify({ ...data, run_id: runId }),
     });
   } catch {

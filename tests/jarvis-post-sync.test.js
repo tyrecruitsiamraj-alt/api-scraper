@@ -26,6 +26,7 @@ test('เหตุตีกลับ: ไล่กลุ่มที่ไม่
 function fakeDb({ runs, evidence, attempts = [] }) {
   const updates = [];
   const rowsOf = async (sql, params = []) => {
+    if (sql.startsWith('SET LOCAL')) return [];
     if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
       if (!sql.includes("x.status = 'in_progress'")) return [];
       return [{ id: 'row-2', request_no: 'OPL6904054', created_at: '2026-10-29T06:58:00Z', next_at: null }];
@@ -72,6 +73,7 @@ test('ทุกรอบจบแล้วไม่สำเร็จสัก�
 function fakeDbClicked({ finishedAt, clicked = 1 }) {
   const updates = [];
   const rowsOf = async (sql, params = []) => {
+    if (sql.startsWith('SET LOCAL')) return [];
     if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
       if (!sql.includes("x.status = 'in_progress'")) return [];
       return [{ id: 'row-3', request_no: 'OPL6905033', created_at: '2026-11-09T01:59:00Z', next_at: null }];
@@ -114,6 +116,7 @@ function fakeDbClosed(closed) {
   const updates = [];
   const seen = { sql: '', params: [] };
   const rowsOf = async (sql, params = []) => {
+    if (sql.startsWith('SET LOCAL')) return [];
     if (sql.startsWith('UPDATE')) {
       updates.push({ id: params[0], status: params[1], note: params[2], from: params[3] });
       return [{ id: params[0] }];
@@ -181,4 +184,32 @@ test('ใบที่ระบบนี้ตีกลับ แล้วเจ�
 
 test('ใบที่ระบบนี้ตีกลับ ยังไม่เจอลิงก์ → คงตีกลับ', () => {
   assert.equal(closedRowFix(rejected({ links: 0 })), null);
+});
+
+test('ตั้งเวลารอล็อกก่อนอ่าน และเขียนแถว Jarvis หลังอ่านครบทุกอย่าง', async () => {
+  const order = [];
+  const rowsOf = async (sql, params = []) => {
+    if (sql.startsWith('SET LOCAL')) { order.push(sql); return []; }
+    if (sql.startsWith('UPDATE')) { order.push('UPDATE'); return [{ id: params[0] }]; }
+    if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
+      if (sql.includes("x.status = 'in_progress'")) {
+        order.push('read-open');
+        return [{ id: 'row-9', request_no: 'OPL6912001', created_at: '2026-12-01T01:00:00Z', next_at: null }];
+      }
+      order.push('read-closed');
+      return [posted()];
+    }
+    if (sql.includes('FROM "so_autopost_apiscraper".post_run_queue')) {
+      order.push('read-runs');
+      return [{ run_id: 'run_x', status: 'completed', error: null, finished_at: hoursAgo(2) }];
+    }
+    if (sql.includes('AS n')) { order.push('read-evidence'); return [{ n: 2, clicked: 2 }]; }
+    throw new Error(`unexpected sql: ${sql.slice(0, 60)}`);
+  };
+  const r = await syncJarvisPostOrders(rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.deepEqual(r, { posted: ['OPL6912001'], rejected: ['SQ6909013'] });
+  assert.deepEqual(order, [
+    "SET LOCAL lock_timeout = '3s'", "SET LOCAL statement_timeout = '60s'",
+    'read-open', 'read-runs', 'read-evidence', 'read-closed', 'UPDATE', 'UPDATE',
+  ]);
 });
