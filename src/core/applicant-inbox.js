@@ -295,7 +295,7 @@ export async function pullApplicantInbox(connector, deps) {
           }
           await client.query(SAVE_APPLICATION_SQL, [
             platform, connector.id, row.applicationId, row.applyType, externalId,
-            fields.positionTitle || '', fields.appliedAt || null, c.id, 'saved', null, runId, url,
+            fields.positionTitle || '', fields.appliedAt || null, c.id, 'saved', null, runId, url, null,
           ]);
           return c;
         });
