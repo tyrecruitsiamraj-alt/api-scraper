@@ -237,25 +237,48 @@ export async function setTaskAdjacentPlan(id, plan) {
 }
 
 /** Exact qualified result count. One candidate counts once across retries/search terms/platform pages. */
-export async function countTaskCandidates(taskId) {
+/**
+ * คนผ่านเกณฑ์ของงานนี้ · since = นับเฉพาะคนที่เจอตั้งแต่เวลานั้น (รอบที่สั่งจาก Jarvis — taskRoundStart)
+ * เจ้าของ 8 ธ.ค. 2569: กด "สั่งใหม่" แล้ว Jarvis ขึ้น "ได้ครบ 20/20" แต่ไม่มีชื่อเลย 6 รอบ (LAM6911003/004)
+ * เพราะงานหนึ่งต่อเลขใบขอ นับคน 20 คนของรอบ 30 พ.ย. ซ้ำ แล้วปิดงานทันทีโดยไม่ค้น
+ */
+export async function countTaskCandidates(taskId, since = null) {
   const { rows } = await query(
-    `SELECT count(*)::int AS n FROM scrape_task_candidates WHERE task_id=$1 AND qualification_status='qualified'`,
-    [taskId],
+    `SELECT count(*)::int AS n FROM scrape_task_candidates
+      WHERE task_id=$1 AND qualification_status='qualified'
+        AND ($2::timestamptz IS NULL OR first_matched_at >= $2::timestamptz)`,
+    [taskId, since],
   );
   return rows[0]?.n ?? 0;
 }
 
-export async function taskCandidateStats(taskId) {
+export async function taskCandidateStats(taskId, since = null) {
   const { rows } = await query(
     `SELECT
        count(*) FILTER (WHERE qualification_status='qualified')::int AS qualified,
        count(*) FILTER (WHERE qualification_status='needs_review')::int AS needs_review,
        count(*) FILTER (WHERE qualification_status='rejected')::int AS rejected,
        count(*)::int AS total
-     FROM scrape_task_candidates WHERE task_id=$1`,
-    [taskId],
+     FROM scrape_task_candidates
+     WHERE task_id=$1 AND ($2::timestamptz IS NULL OR first_matched_at >= $2::timestamptz)`,
+    [taskId, since],
   );
   return rows[0] ?? { qualified: 0, needs_review: 0, rejected: 0, total: 0 };
+}
+
+/**
+ * เวลาที่สั่งรอบล่าสุดของงานที่มาจาก Jarvis (แถวใบขอ Scrap ล่าสุดของเลขนี้) · งานที่สร้างในระบบเราเอง = null (นับทั้งหมดแบบเดิม)
+ * นิยามเดียวกับที่ Jarvis แสดงรายชื่อตามรอบ (คนที่เจอหลังกดสั่งรอบนั้น) และกับที่เราเขียนผลกลับ (jarvis-scrape-status.js)
+ */
+export async function taskRoundStart(task) {
+  const no = String(task?.source_request_no ?? '').trim();
+  if (!no) return null;
+  const { rows } = await query(
+    `SELECT max(r.created_at) AS at FROM "jarvis_rm".job_posting_requests r
+      WHERE r.request_no = $1 AND to_jsonb(r)->>'request_type' = 'scraping'`,
+    [no],
+  );
+  return rows[0]?.at ?? null;
 }
 
 /** Platform resume IDs already counted for this task, so retries can search past them without reopening them. */

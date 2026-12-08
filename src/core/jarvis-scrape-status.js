@@ -4,17 +4,20 @@
  * เจ้าของ "แสดงตามจริง เสร็จ เจอบางส่วน ไม่สำเร็จ" — Jarvis มีแค่ completed/rejected (CHECK ใน jarvis_rm)
  * จึงบอกระดับผลด้วยคำนำหน้าใน notes ("ได้ครบ: " / "เจอบางส่วน: " / "ตีกลับ: ") ให้ Jarvis แยกป้ายเอง
  * เปลี่ยนเฉพาะใบ Scrap ที่ Jarvis ยัง in_progress · สั่งใหม่ งานกลับเป็น idle/queued ก่อน ใบใหม่จึงไม่ถูกปิดด้วยผลรอบเก่า
+ * นับเฉพาะคนที่เจอหลังกดสั่งแถวนั้น (first_matched_at >= r.created_at) — งานหนึ่งต่อเลขใบขอ คนของรอบก่อนยังผูกอยู่
+ * เจ้าของ 8 ธ.ค. 2569: LAM6911003/004 สั่งใหม่ 6 รอบ ขึ้น "ได้ครบ 20/20" แต่ไม่มีชื่อเลย (นับคน 20 คนของ 30 พ.ย. ซ้ำ)
+ * นิยามเดียวกับ countTaskCandidates(taskId, since) ฝั่งเครื่องค้น และกับรายชื่อตามรอบที่ Jarvis แสดง
  */
 export const FINISHED_JARVIS_SCRAPES_SQL = `SELECT t.source_request_no AS request_no,
          COALESCE(NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified')::int AS qualified,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review')::int AS waiting
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= r.created_at)::int AS qualified,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= r.created_at)::int AS waiting
     FROM scrape_tasks t
     JOIN "jarvis_rm".job_posting_requests r
       ON r.request_no = t.source_request_no AND r.status = 'in_progress' AND to_jsonb(r)->>'request_type' = 'scraping'
     LEFT JOIN scrape_task_candidates c ON c.task_id = t.id
    WHERE t.source_request_no IS NOT NULL AND t.status IN ('done', 'partial')
-   GROUP BY t.id`;
+   GROUP BY t.id, r.id`;
 
 /** $1 = request_no · $2 = status · $3 = notes — ปิดเมื่องานยังจบอยู่จริง (กันสั่งใหม่แทรกระหว่างอ่านกับเขียน) */
 export const CLOSE_JARVIS_SCRAPE_SQL = `UPDATE "jarvis_rm".job_posting_requests r
@@ -165,6 +168,11 @@ export function stuckScrapeAction(row = {}) {
  * ไม่นับคนที่เจอก่อนสั่งใบนี้ (ของใบเก่าเลขเดียวกัน) กันใบที่ไม่ได้ค้นจริงกลายเป็นได้คน
  */
 export const RESULT_NOTE_RE = /^(ได้ครบ:|เจอบางส่วน:|ตีกลับ: ค้นครบทุกคำแล้ว)/;
+/**
+ * ใบที่ปิดไปแล้วโดยไม่ได้ค้นเลย (ก่อน 8 ธ.ค. 2569 สั่งใหม่ = นับคนของรอบก่อนแล้วปิดทันที) และรอบนี้ไม่ได้คนใหม่
+ * ห้ามเขียนว่า "ค้นครบทุกคำแล้ว" เพราะไม่ได้ค้น — บอกตามจริงให้คนสั่งรู้ว่าสั่งใหม่ได้
+ */
+export const NOT_SEARCHED_NOTE = 'ตีกลับ: รอบนี้ระบบไม่ได้ค้นหาใหม่ ยังไม่มีคนใหม่ สั่ง Scrap ใหม่ได้';
 const AUTO_REJECT_PREFIX = 'ตีกลับ:';
 export const CLOSED_JARVIS_RESULTS_SQL = `WITH latest AS (
     SELECT DISTINCT ON (r.request_no) r.id, r.request_no, r.status, r.notes, r.created_at
@@ -174,10 +182,11 @@ export const CLOSED_JARVIS_RESULTS_SQL = `WITH latest AS (
      ORDER BY r.request_no, r.created_at DESC)
   SELECT l.id::text AS req_id, l.request_no, l.status, l.notes,
          COALESCE(NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified')::int AS qualified,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review')::int AS waiting,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= l.created_at)::int AS qualified,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= l.created_at)::int AS waiting,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= l.created_at)::int AS qualified_since,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= l.created_at)::int AS waiting_since
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= l.created_at)::int AS waiting_since,
+         EXISTS (SELECT 1 FROM scrape_runs sr WHERE sr.task_id = t.id AND sr.started_at >= l.created_at) AS searched_since
     FROM latest l
     JOIN scrape_tasks t ON t.source_request_no = l.request_no
     LEFT JOIN scrape_task_candidates c ON c.task_id = t.id
@@ -203,7 +212,8 @@ export function refreshedJarvisResult(row = {}) {
     if (!(Number(row.qualified_since) > 0)) return null;
     return scrapeOutcome({ target: row.target, qualified: row.qualified_since, waiting: row.waiting_since });
   }
-  const out = scrapeOutcome(row);
+  let out = scrapeOutcome(row);
+  if (out.status === 'rejected' && row.searched_since === false) out = { ...out, notes: NOT_SEARCHED_NOTE };
   if (out.status === row.status && out.notes === row.notes) return null;
   return out;
 }

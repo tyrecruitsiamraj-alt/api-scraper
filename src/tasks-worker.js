@@ -9,6 +9,7 @@ import {
   isTaskEnabled,
   bumpTaskProgress,
   countTaskCandidates,
+  taskRoundStart,
   candidatesForRuns,
   claimTaskExecution,
   dueTasks,
@@ -146,7 +147,7 @@ export async function ocrBacklog({ limit = 20 } = {}) {
 
 /** งานถูกปิดระหว่างรัน: กลับเป็น "ยังไม่เริ่ม" พร้อมเหตุ — กดรันใหม่ได้เมื่อเปิดงานอีกครั้ง */
 async function finishStopped(t, runId) {
-  const matchedTotal = await countTaskCandidates(t.id).catch(() => 0);
+  const matchedTotal = await countTaskCandidates(t.id, t.roundSince).catch(() => 0);
   await bumpTaskProgress(t.id, matchedTotal);
   await finishTask(t.id, { status: 'idle', phase: 'idle', runId, error: 'หยุดแล้ว คนกดปิดงานนี้' });
   console.log(`  ${t.name}: หยุดแล้ว (ปิดงาน) ได้ ${matchedTotal} คน`);
@@ -188,6 +189,9 @@ export async function runTask(t, runtime) {
   }
   t = claimedTask;
   try {
+  // งานจาก Jarvis: นับเฉพาะคนที่เจอหลังกดสั่งรอบนี้ — สั่งใหม่ = ค้นหาคนใหม่จริง ไม่เอาคนรอบก่อนมานับครบเป้า
+  // (อยู่ใน try: อ่านไม่ได้ = งานล้มพร้อมเหตุ ไม่ค้างสถานะกำลังค้น)
+  t = { ...claimedTask, roundSince: await taskRoundStart(claimedTask) };
   const connector = await getConnector(t.connector_id);
   if (!connector) {
     await finishTask(t.id, { status: 'error', phase: 'error', error: 'connector missing' });
@@ -195,7 +199,7 @@ export async function runTask(t, runtime) {
   }
 
   const target = t.mode === 'count' ? t.target_count || connector.scrape_limit : connector.scrape_limit;
-  let alreadyMatched = t.mode === 'count' ? await countTaskCandidates(t.id).catch(() => 0) : 0;
+  let alreadyMatched = t.mode === 'count' ? await countTaskCandidates(t.id, t.roundSince).catch(() => 0) : 0;
   if (t.mode === 'count' && alreadyMatched >= target) {
     await setTaskPhase(t.id, 'done', target);
     await bumpTaskProgress(t.id, alreadyMatched);
@@ -327,7 +331,7 @@ export async function runTask(t, runtime) {
         console.warn(`  📚 คลังผู้สมัคร: ค้นไม่สำเร็จ (${e.message}) — ไปค้นเว็บต่อ`);
       }
     }
-    alreadyMatched = await countTaskCandidates(t.id).catch(() => alreadyMatched);
+    alreadyMatched = await countTaskCandidates(t.id, t.roundSince).catch(() => alreadyMatched);
     remainingTarget = webSearchTarget(target, alreadyMatched);
     criteria.maxCandidates = remainingTarget;
   }
@@ -392,7 +396,7 @@ export async function runTask(t, runtime) {
   // A run may spawn several scrape_runs (base + expansions), so OCR/enrich below
   // must cover EVERY run, not just the first.
   const runIds = [r.runId];
-  let savedTotal = await countTaskCandidates(t.id).catch(() => alreadyMatched + r.newCount + r.updatedCount);
+  let savedTotal = await countTaskCandidates(t.id, t.roundSince).catch(() => alreadyMatched + r.newCount + r.updatedCount);
   // เปิดเยอะแล้วผ่าน 0 = เงื่อนไขผิด ไม่ใช่คำค้น — ไม่วนตำแหน่งอื่นด้วยเงื่อนไขเดิม (เผาโควตาเปล่า)
   let zeroYieldRound = isZeroYieldRound(r, remainingTarget) ? r : null;
   if (zeroYieldRound) {
@@ -452,8 +456,8 @@ export async function runTask(t, runtime) {
     await bumpTaskProgress(t.id, (i += 1));
   }
 
-  const matchedTotal = t.mode === 'count' ? await countTaskCandidates(t.id).catch(() => savedTotal) : savedTotal;
-  const qualificationStats = await taskCandidateStats(t.id).catch(() => ({ qualified: matchedTotal, needs_review: 0, rejected: 0, total: matchedTotal }));
+  const matchedTotal = t.mode === 'count' ? await countTaskCandidates(t.id, t.roundSince).catch(() => savedTotal) : savedTotal;
+  const qualificationStats = await taskCandidateStats(t.id, t.roundSince).catch(() => ({ qualified: matchedTotal, needs_review: 0, rejected: 0, total: matchedTotal }));
   const complete = t.mode !== 'count' || matchedTotal >= target;
   const resultStatus = complete ? 'done' : 'partial';
   const resultNote = complete
@@ -557,7 +561,7 @@ async function scrapePositionList({ t, connector, target, savedTotal, runtime, r
       onPhase: (phase) => setTaskPhase(t.id, phase, target),
     });
     runIds.push(er.runId);
-    savedTotal = await countTaskCandidates(t.id).catch(() => savedTotal + (er.newCount || 0) + (er.updatedCount || 0));
+    savedTotal = await countTaskCandidates(t.id, t.roundSince).catch(() => savedTotal + (er.newCount || 0) + (er.updatedCount || 0));
     await bumpTaskProgress(t.id, Math.min(target, savedTotal));
     used.push(...batch);
     if (er.status === 'cooldown') { // daily cap reached — stop

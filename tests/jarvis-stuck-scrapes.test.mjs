@@ -100,3 +100,22 @@ test('ใบที่ตีกลับเพราะเครื่องพ�
   // คนในระบบตีกลับเอง (ไม่ขึ้นต้นด้วย ตีกลับ:) ไม่แตะ
   assert.equal(refreshedJarvisResult({ status: 'rejected', notes: 'ยกเลิกโดยผู้สั่ง', target: 20, qualified_since: 9 }), null);
 });
+
+test('สั่งใหม่: นับเฉพาะคนที่เจอหลังกดสั่งแถวนั้น ทั้งตอนปิดใบและตอนตรวจซ้ำ (LAM6911003 ขึ้น 20/20 แต่ไม่มีชื่อ 8 ธ.ค. 2569)', async () => {
+  const { FINISHED_JARVIS_SCRAPES_SQL, CLOSED_JARVIS_RESULTS_SQL } = await import('../src/core/jarvis-scrape-status.js');
+  assert.match(FINISHED_JARVIS_SCRAPES_SQL, /qualification_status = 'qualified' AND c\.first_matched_at >= r\.created_at/);
+  assert.match(FINISHED_JARVIS_SCRAPES_SQL, /GROUP BY t\.id, r\.id/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /qualification_status = 'qualified' AND c\.first_matched_at >= l\.created_at\)::int AS qualified,/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /AS searched_since/);
+});
+
+test('ใบที่ขึ้นได้ครบแต่รอบนั้นไม่ได้ค้นและไม่มีคนใหม่ → ตีกลับบอกตามจริงว่าไม่ได้ค้น · ค้นจริงแล้วไม่เจอ → ค้นครบทุกคำแล้ว', async () => {
+  const { refreshedJarvisResult, NOT_SEARCHED_NOTE } = await import('../src/core/jarvis-scrape-status.js');
+  const carried = { status: 'completed', notes: 'ได้ครบ: ผ่านเกณฑ์ 20/20 คน', target: 20, qualified: 0, waiting: 0, searched_since: false };
+  assert.deepEqual(refreshedJarvisResult(carried), { status: 'rejected', label: 'ไม่สำเร็จ', notes: NOT_SEARCHED_NOTE });
+  assert.equal(refreshedJarvisResult({ ...carried, searched_since: true }).notes, 'ตีกลับ: ค้นครบทุกคำแล้ว ไม่เจอคนผ่านเกณฑ์');
+  // เขียนไปแล้ว รอบถัดไปต้องนิ่ง (ไม่สลับไปมา)
+  assert.equal(refreshedJarvisResult({ status: 'rejected', notes: NOT_SEARCHED_NOTE, target: 20, qualified: 0, qualified_since: 0, searched_since: false }), null);
+  // สั่งใหม่แล้วได้คนใหม่ 3 คน → เจอบางส่วน 3/20 ไม่ใช่ 23/20
+  assert.equal(refreshedJarvisResult({ status: 'completed', notes: 'ได้ครบ: ผ่านเกณฑ์ 20/20 คน', target: 20, qualified: 3, waiting: 0, searched_since: true }).notes, 'เจอบางส่วน: ผ่านเกณฑ์ 3/20 คน');
+});
