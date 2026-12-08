@@ -42,19 +42,20 @@ function postModeIssue(postMode, imageUrl) {
   if (mode === 'caption_only') return null;
   if (mode === 'caption_image') return imageUrl ? null : 'ใบสั่งแบบ "ข้อความ + รูป" ยังไม่ได้แนบรูปใน Jarvis';
   if (mode === 'image_only') return imageUrl ? null : 'ใบสั่งแบบ "รูปอย่างเดียว" ยังไม่ได้แนบรูปใน Jarvis';
-  if (mode === 'short_comment') return imageUrl ? null : 'ใบสั่งแบบ "รูป + ข้อความสั้น" ยังไม่ได้แนบรูปใน Jarvis';
+  // ข้อความสั้น + คอมเมนต์ (Jarvis 8 ธ.ค. 2569) — แนบรูปหรือไม่ก็ได้
+  if (mode === 'short_comment') return null;
   return `ไม่รู้จักแบบโพสต์ "${mode}"`;
 }
 
-/** image_ref ที่จะเก็บที่ jobs — มีรูปเฉพาะแบบ "ข้อความ + รูป" / "รูปอย่างเดียว" / "รูป + ข้อความสั้น" */
+/** image_ref ที่จะเก็บที่ jobs — มีรูปเฉพาะแบบ "ข้อความ + รูป" / "รูปอย่างเดียว" / "ข้อความสั้น + คอมเมนต์" ที่แนบรูป */
 function imageRefFor(postMode, imageUrl) {
   const mode = String(postMode || '');
   return (mode === 'caption_image' || mode === 'image_only' || mode === 'short_comment') && imageUrl ? imageUrl : null;
 }
 
 /**
- * "รูป + ข้อความสั้น" (Jarvis 8 ธ.ค. 2569 · post_mode = short_comment) — ข้อความสั้นจาก Jarvis (job_snapshot.short_text)
- * อยู่ในตัวโพสต์กับรูป · แคปชันเต็ม + ลิงก์สมัครไปคอมเมนต์แรก · ไม่ใช่แบบนี้ / ไม่มีข้อความ = null
+ * "ข้อความสั้น + คอมเมนต์" (Jarvis 8 ธ.ค. 2569 · post_mode = short_comment) — ข้อความสั้นจาก Jarvis (job_snapshot.short_text)
+ * อยู่ในตัวโพสต์ (มีรูปหรือไม่ก็ได้) · แคปชันเต็ม + ลิงก์สมัครไปคอมเมนต์แรก · ไม่ใช่แบบนี้ / ไม่มีข้อความ = null
  */
 const SHORT_TEXT_MAX = 130;
 function shortTextFor(postMode, shortText) {

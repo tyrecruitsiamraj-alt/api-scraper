@@ -55,7 +55,7 @@ export interface PostToGroupOptions {
   /** บัญชีทดลอง "โพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชัน" (server/caption-comment.js) */
   captionToComment?: boolean;
   /**
-   * เครื่องนี้คอมเมนต์ภายหลังได้ (ต่อฐานตรง + มีคอลัมน์รอคอมเมนต์) — ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis ใช้ตัวนี้
+   * เครื่องนี้คอมเมนต์ภายหลังได้ (ต่อฐานตรง + มีคอลัมน์รอคอมเมนต์) — ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis ใช้ตัวนี้
    * แทนสวิตช์รายบัญชี · ไม่พร้อม = โพสต์แคปชันเต็มกับรูปแบบเดิม (โพสต์ว่าง/ลิงก์หายไม่ได้)
    */
   commentReady?: boolean;
@@ -627,7 +627,7 @@ export async function postToGroup(
     fullCaption = varyCaptionForGroup(fullCaption, gID, normalizeGroupName(groupName));
 
     // บัญชีทดลอง (29 พ.ย. 2569): โพสต์แค่รูป แคปชันไปคอมเมนต์ใต้โพสต์ · แนบรูปไม่ได้/ไม่มีแคปชัน = โพสต์แบบเดิม
-    // ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis (8 ธ.ค. 2569): ข้อความสั้นอยู่กับรูป แคปชันเต็ม (ลิงก์ของกลุ่มนี้) ไปคอมเมนต์ — ไม่ต้องเปิดสวิตช์บัญชี
+    // ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis (8 ธ.ค. 2569): ข้อความสั้นในโพสต์ (มีรูปหรือไม่ก็ได้) แคปชันเต็ม (ลิงก์ของกลุ่มนี้) ไปคอมเมนต์ — ไม่ต้องเปิดสวิตช์บัญชี
     const shortText = postItem.post_text?.trim() || '';
     const shortMode = Boolean(shortText) && Boolean(options.commentReady);
     const split = captionComment.splitCaption({
@@ -639,9 +639,9 @@ export async function postToGroup(
     const commentText = split.commentText;
     if (commentText) {
       fullCaption = split.postText;
-      console.log(`🖼️ [${userLabel}] ${fullCaption ? 'โพสต์รูป + ข้อความสั้น' : 'โพสต์รูปอย่างเดียว'} แคปชันจะไปอยู่ในคอมเมนต์`);
+      console.log(`🖼️ [${userLabel}] ${fullCaption ? 'โพสต์ข้อความสั้น' : 'โพสต์รูปอย่างเดียว'} แคปชันจะไปอยู่ในคอมเมนต์`);
     } else if (shortText && !options.commentReady) {
-      console.log(`📝 [${userLabel}] ใบสั่งแบบรูป + ข้อความสั้น แต่เครื่องนี้คอมเมนต์ภายหลังไม่ได้ — โพสต์แคปชันเต็มกับรูปแทน`);
+      console.log(`📝 [${userLabel}] ใบสั่งแบบข้อความสั้น + คอมเมนต์ แต่เครื่องนี้คอมเมนต์ภายหลังไม่ได้ — โพสต์แคปชันเต็มแทน`);
     } else if (options.captionToComment || shortText) {
       console.log(`📝 [${userLabel}] ${imageAttached ? 'งานนี้ไม่มีแคปชัน' : 'แนบรูปไม่สำเร็จ'} — โพสต์แบบมีแคปชันตามเดิม`);
     }

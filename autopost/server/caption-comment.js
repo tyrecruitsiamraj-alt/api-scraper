@@ -50,9 +50,11 @@ function captionInCommentOn(user) {
  */
 function splitCaption({ enabled, imageAttached, caption, shortText }) {
   const text = String(caption || '');
+  const short = String(shortText || '').trim();
+  // ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis (8 ธ.ค. 2569) = ข้อความสั้นในโพสต์ (มีรูปหรือไม่ก็ได้) แคปชันเต็มไปคอมเมนต์
+  if (enabled && short && text.trim()) return { postText: short, commentText: text };
   if (!enabled || !imageAttached || !text.trim()) return { postText: text, commentText: '' };
-  // ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis (8 ธ.ค. 2569) = ข้อความสั้นอยู่กับรูป · ไม่มี = รูปอย่างเดียวแบบเดิม
-  return { postText: String(shortText || '').trim(), commentText: text };
+  return { postText: '', commentText: text };
 }
 
 /** แคปชันที่ยังไม่ได้คอมเมนต์ของโพสต์นี้ · ไม่มี/คอมเมนต์แล้ว/เกิน 14 วัน = null */

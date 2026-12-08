@@ -3688,7 +3688,7 @@ export type JarvisPostOrder = {
   post_mode: string;
   /** ลิงก์รูปจาก Jarvis (job_snapshot.image_url) — แบบ "ข้อความ + รูป" เท่านั้น · null = ไม่มีรูป */
   image_url: string | null;
-  /** ข้อความสั้นในตัวโพสต์ (job_snapshot.short_text) — แบบ "รูป + ข้อความสั้น" เท่านั้น · แคปชันเต็มไปคอมเมนต์ */
+  /** ข้อความสั้นในตัวโพสต์ (job_snapshot.short_text) — แบบ "ข้อความสั้น + คอมเมนต์" เท่านั้น · แคปชันเต็มไปคอมเมนต์ */
   post_text: string | null;
   group_names: string[];
   issues: string[];
@@ -3768,14 +3768,14 @@ const POST_MODE_LABEL: Record<string, string> = {
   caption_only: 'caption อย่างเดียว',
   caption_image: 'caption + รูป',
   image_only: 'รูปอย่างเดียว',
-  short_comment: 'รูป + ข้อความสั้น · caption ในคอมเมนต์',
+  short_comment: 'ข้อความสั้น + คอมเมนต์',
 };
 export function postModeLabel(mode: string): string {
   return POST_MODE_LABEL[mode] ?? mode;
 }
 
 /**
- * jobs.post_text (8 ธ.ค. 2569) — ข้อความสั้นของใบสั่ง "รูป + ข้อความสั้น" · เพิ่มอย่างเดียว
+ * jobs.post_text (8 ธ.ค. 2569) — ข้อความสั้นของใบสั่ง "ข้อความสั้น + คอมเมนต์" · เพิ่มอย่างเดียว
  * worker อ่านตาราง jobs อยู่ ⇒ รอล็อกไม่เกิน 3 วิ ไม่ต่อคิวยาว (บทเรียน 24 พ.ย. 2569 ช่องต่อฐานเต็ม)
  */
 let jobsPostTextReady = false;
@@ -4017,9 +4017,9 @@ export async function listJarvisPostOrders(opts: { requestNos?: string[]; skipSy
     const imageUrl = jarvisImageUrl(s.image_url);
     const modeIssue = postModeIssue(postMode, imageUrl);
     if (modeIssue) issues.push(modeIssue);
-    // "รูป + ข้อความสั้น" (Jarvis 8 ธ.ค. 2569) — ข้อความสั้นอยู่กับรูป แคปชันเต็มไปคอมเมนต์ · ไม่มีข้อความสั้น = ยังโพสต์ไม่ได้
+    // "ข้อความสั้น + คอมเมนต์" (Jarvis 8 ธ.ค. 2569) — ข้อความสั้นในโพสต์ แคปชันเต็มไปคอมเมนต์ · ไม่มีข้อความสั้น = ยังโพสต์ไม่ได้
     const postText = shortTextFor(postMode, s.short_text);
-    if (postMode === 'short_comment' && !postText) issues.push('ใบสั่งแบบ "รูป + ข้อความสั้น" ยังไม่มีข้อความสั้นจาก Jarvis');
+    if (postMode === 'short_comment' && !postText) issues.push('ใบสั่งแบบ "ข้อความสั้น + คอมเมนต์" ยังไม่มีข้อความสั้นจาก Jarvis');
     // ลิงก์สมัครแยกกลุ่ม: ข้อความต้องยังมีลิงก์เดิม ไม่งั้น worker แทนลิงก์ของกลุ่มไม่ได้
     const applyLink = !isImageOnly(postMode) && typeof s.apply_link === 'string' && s.apply_link.trim() ? s.apply_link.trim() : null;
     const groupLinks = isImageOnly(postMode) ? [] : parseGroupLinks(s.group_links);
@@ -4207,7 +4207,7 @@ export async function repostJarvisOrder(requestNo: string, groupIds: string[], r
   const captionIssues = isImageOnly(order.post_mode) ? [] : postCaptionIssues(order.caption);
   const modeIssue = postModeIssue(order.post_mode, order.image_url);
   if (modeIssue) captionIssues.push(modeIssue);
-  if (order.post_mode === 'short_comment' && !order.post_text) captionIssues.push('ใบสั่งแบบ "รูป + ข้อความสั้น" ยังไม่มีข้อความสั้นจาก Jarvis');
+  if (order.post_mode === 'short_comment' && !order.post_text) captionIssues.push('ใบสั่งแบบ "ข้อความสั้น + คอมเมนต์" ยังไม่มีข้อความสั้นจาก Jarvis');
   if (captionIssues.length) throw new Error(`ยังโพสต์ไม่ได้: ${captionIssues.join(', ')}`);
 
   const wanted = [...new Set(groupIds.map(String).filter(Boolean))];

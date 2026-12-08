@@ -34,10 +34,11 @@ test('image_ref เก็บเฉพาะแบบที่มีรูป · 
   assert.equal(isImageOnly('caption_image'), false);
 });
 
-test('รูป + ข้อความสั้น (Jarvis 8 ธ.ค. 2569): ต้องมีรูป · เก็บรูป · ข้อความสั้นใช้เฉพาะแบบนี้ ไม่เกิน 130 ตัว', () => {
+test('ข้อความสั้น + คอมเมนต์ (Jarvis 8 ธ.ค. 2569): แนบรูปหรือไม่ก็ได้ · มีรูปเก็บรูป · ข้อความสั้นใช้เฉพาะแบบนี้ ไม่เกิน 130 ตัว', () => {
   assert.equal(postModeIssue('short_comment', OK), null);
-  assert.match(postModeIssue('short_comment', null), /ยังไม่ได้แนบรูป/);
+  assert.equal(postModeIssue('short_comment', null), null);
   assert.equal(imageRefFor('short_comment', OK), OK);
+  assert.equal(imageRefFor('short_comment', null), null);
   assert.equal(isImageOnly('short_comment'), false);
   const short = 'รับสมัครพนักงานรับรถจอด รายได้ 18,200++ บาท/เดือน โซนลาดพร้าว โทร 0900000000 (คุณทดสอบ)';
   assert.equal(shortTextFor('short_comment', `  ${short}  `), short);
