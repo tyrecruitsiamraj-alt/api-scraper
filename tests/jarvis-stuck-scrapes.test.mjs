@@ -105,8 +105,21 @@ test('สั่งใหม่: นับเฉพาะคนที่เจอ
   const { FINISHED_JARVIS_SCRAPES_SQL, CLOSED_JARVIS_RESULTS_SQL } = await import('../src/core/jarvis-scrape-status.js');
   assert.match(FINISHED_JARVIS_SCRAPES_SQL, /qualification_status = 'qualified' AND c\.first_matched_at >= r\.created_at/);
   assert.match(FINISHED_JARVIS_SCRAPES_SQL, /GROUP BY t\.id, r\.id/);
-  assert.match(CLOSED_JARVIS_RESULTS_SQL, /qualification_status = 'qualified' AND c\.first_matched_at >= l\.created_at\)::int AS qualified,/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /qualification_status = 'qualified' AND c\.first_matched_at >= l\.created_at AND \(l\.next_at IS NULL OR c\.first_matched_at < l\.next_at\)\)::int AS qualified,/);
   assert.match(CLOSED_JARVIS_RESULTS_SQL, /AS searched_since/);
+});
+
+test('ตรวจทุกรอบที่สั่ง ไม่ใช่แค่ใบล่าสุด · คน/รอบค้นของรอบ = ตั้งแต่สั่งรอบนั้นถึงก่อนสั่งรอบถัดไป (LAM รอบ 30 พ.ย.–4 ธ.ค. ค้างได้ครบ 8 ธ.ค. 2569)', async () => {
+  const { CLOSED_JARVIS_RESULTS_SQL } = await import('../src/core/jarvis-scrape-status.js');
+  assert.doesNotMatch(CLOSED_JARVIS_RESULTS_SQL, /DISTINCT ON/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /lead\(r\.created_at\) OVER \(PARTITION BY r\.request_no ORDER BY r\.created_at\) AS next_at/);
+  // ใบที่ยกเลิกไม่ใช่รอบ (Jarvis ไม่นับใบยกเลิกตอนจับคนเข้ารอบ)
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /r\.status <> 'cancelled'/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /sr\.started_at >= l\.created_at AND \(l\.next_at IS NULL OR sr\.started_at < l\.next_at\)/);
+  // ตัดช่วง 60 วันหลังคำนวณรอบถัดไป ไม่งั้นรอบแรกในช่วงจะได้คนของรอบที่อยู่นอกช่วง
+  assert.ok(CLOSED_JARVIS_RESULTS_SQL.indexOf('AS next_at') < CLOSED_JARVIS_RESULTS_SQL.indexOf("interval '60 days'"));
+  // รอบเก่าปิดไปแล้ว ตรวจได้แม้งานกำลังค้นให้รอบล่าสุด · รอบล่าสุดรอให้งานจบก่อน
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /l\.next_at IS NOT NULL OR \(t\.status NOT IN/);
 });
 
 test('ใบที่ขึ้นได้ครบแต่รอบนั้นไม่ได้ค้นและไม่มีคนใหม่ → ตีกลับบอกตามจริงว่าไม่ได้ค้น · ค้นจริงแล้วไม่เจอ → ค้นครบทุกคำแล้ว', async () => {
