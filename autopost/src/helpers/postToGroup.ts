@@ -35,6 +35,8 @@ const MAX_COMPOSER_OPEN_ATTEMPTS = Math.min(15, Math.max(1, Number(process.env.G
 /** หลังคลิกช่องโพสต์แล้วยังขึ้น toast เทคนิค — รีเฟรชซ้ำได้กี่ครั้งก่อนขยับรอบนอก */
 const MAX_TOAST_RELOAD_AFTER_CLICK = Math.min(20, Math.max(1, Number(process.env.GROUP_TOAST_RELOAD_MAX) || 2));
 
+export type CaptionCommentResult = { mode: 'image_only' | 'short_text'; commented: boolean; note: string | null };
+
 export interface PostToGroupOptions {
   userLabel: string;
   posterName: string;
@@ -59,8 +61,11 @@ export interface PostToGroupOptions {
    * แทนสวิตช์รายบัญชี · ไม่พร้อม = โพสต์แคปชันเต็มกับรูปแบบเดิม (โพสต์ว่าง/ลิงก์หายไม่ได้)
    */
   commentReady?: boolean;
-  /** ผล: โพสต์รอบนี้เป็นแบบรูปอย่างเดียว + คอมเมนต์แคปชันแล้วหรือยัง (postAll ใช้เขียน log) */
-  captionComment?: { mode: 'image_only'; commented: boolean; note: string | null };
+  /**
+   * ผล: โพสต์รอบนี้แคปชันไปคอมเมนต์ — คอมเมนต์แล้วหรือยัง (postAll ใช้เขียน log)
+   * mode = ในตัวโพสต์มีอะไร: image_only = รูปอย่างเดียว · short_text = ข้อความสั้น (8 ธ.ค. 2569 log เคยขึ้น "รูปอย่างเดียว" กับข้อความสั้น)
+   */
+  captionComment?: CaptionCommentResult;
 }
 
 /** ทำให้ชื่อกลุ่มที่อ่านจากหน้าเว็บเป็นข้อความเดียวสม่ำเสมอ (ใช้วิเคราะห์ย้อนหลังได้) */
@@ -408,8 +413,9 @@ async function commentCaptionRightAway(
   options: PostToGroupOptions,
   gID: string,
   commentText: string,
-  userLabel: string
-): Promise<{ mode: 'image_only'; commented: boolean; note: string | null }> {
+  userLabel: string,
+  mode: CaptionCommentResult['mode']
+): Promise<CaptionCommentResult> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const db = require('../../server/db');
@@ -418,9 +424,9 @@ async function commentCaptionRightAway(
       groupId: options.groupId || gID,
       jobId: options.jobId ?? null,
     });
-    if (!row) return { mode: 'image_only', commented: false, note: 'ไม่เจอแถวบันทึกโพสต์ — รอบเก็บคอมเมนต์จะลองให้' };
+    if (!row) return { mode, commented: false, note: 'ไม่เจอแถวบันทึกโพสต์ — รอบเก็บคอมเมนต์จะลองให้' };
     if (!row.post_link || row.post_status !== 'อนุมัติเเล้ว') {
-      return { mode: 'image_only', commented: false, note: 'โพสต์ยังไม่ขึ้นกลุ่ม — คอมเมนต์แคปชันในรอบเก็บคอมเมนต์' };
+      return { mode, commented: false, note: 'โพสต์ยังไม่ขึ้นกลุ่ม — คอมเมนต์แคปชันในรอบเก็บคอมเมนต์' };
     }
     await humanPause(page, 4000, 9000);
     await page.goto(row.post_link, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -428,9 +434,9 @@ async function commentCaptionRightAway(
     await dismissCommonFacebookPopups(page);
     const r = await commentCaptionOnPost(page, commentText, userLabel);
     await captionComment.markCaptionComment(db, { postLogId: row.id }, r);
-    return { mode: 'image_only', commented: r.posted, note: r.note };
+    return { mode, commented: r.posted, note: r.note };
   } catch (e) {
-    return { mode: 'image_only', commented: false, note: `คอมเมนต์แคปชันไม่สำเร็จ: ${String((e as Error).message).slice(0, 160)}` };
+    return { mode, commented: false, note: `คอมเมนต์แคปชันไม่สำเร็จ: ${String((e as Error).message).slice(0, 160)}` };
   }
 }
 
@@ -753,7 +759,9 @@ export async function postToGroup(
           `⚠️ [${userLabel}] ${(e as Error).message} — ข้ามไปกลุ่มถัดไป (โพสต์บน Facebook น่าจะสำเร็จแล้ว)`
         );
       }
-      if (commentText) options.captionComment = await commentCaptionRightAway(page, options, gID, commentText, userLabel);
+      if (commentText) {
+        options.captionComment = await commentCaptionRightAway(page, options, gID, commentText, userLabel, fullCaption.trim() ? 'short_text' : 'image_only');
+      }
       return true;
     }
 

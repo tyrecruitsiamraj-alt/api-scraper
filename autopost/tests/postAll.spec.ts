@@ -323,7 +323,11 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
      * ใบสั่งแบบนั้นไม่ต้องเปิดสวิตช์บัญชี (คนสั่งเลือกแบบโพสต์เองใน Jarvis)
      */
     let commentReady = false;
-    const hasShortOrder = planItems.some((i) => Boolean(config.jobs.find((j) => j.id === i.job_id)?.post_text?.trim()));
+    // ใบสั่งที่ต้องคอมเมนต์แคปชัน: "ข้อความสั้น + คอมเมนต์" (post_text) · "รูป + คอมเมนต์" (caption_to_comment · 8 ธ.ค. 2569)
+    const hasShortOrder = planItems.some((i) => {
+      const j = config.jobs.find((x) => x.id === i.job_id);
+      return Boolean(j?.post_text?.trim()) || j?.caption_to_comment === true;
+    });
     const accountFlag = captionCommentLib.captionInCommentOn(user);
     if (accountFlag || hasShortOrder) {
       try {
@@ -338,7 +342,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
       } catch (e) {
         await runLog({
           level: 'warn',
-          message: `${accountFlag ? 'เปิดทดลองแคปชันในคอมเมนต์ไว้' : 'มีใบสั่งแบบข้อความสั้น + คอมเมนต์'} แต่รอบนี้โพสต์แคปชันเต็มแบบเดิม: ${String((e as Error).message).slice(0, 160)}`,
+          message: `${accountFlag ? 'เปิดทดลองแคปชันในคอมเมนต์ไว้' : 'มีใบสั่งที่ต้องคอมเมนต์แคปชัน'} แต่รอบนี้โพสต์แคปชันเต็มแบบเดิม: ${String((e as Error).message).slice(0, 160)}`,
           user_id: user.id,
         });
       }
@@ -415,7 +419,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
       });
 
       let posted = false;
-      let captionResult: { mode: 'image_only'; commented: boolean; note: string | null } | undefined;
+      let captionResult: { mode: 'image_only' | 'short_text'; commented: boolean; note: string | null } | undefined;
       let membership: { state: string; message: string | null; visitor?: boolean } | undefined;
       let postError: string | undefined;
       const maxAttempts = 2;
@@ -435,7 +439,8 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
           jobId: item.job_id,
           groupId: gID,
           joinBudget,
-          captionToComment,
+          // ใบสั่ง "รูป + คอมเมนต์" = แคปชันไปคอมเมนต์ทุกบัญชี (ต้องคอมเมนต์ภายหลังได้ก่อน)
+          captionToComment: captionToComment || (commentReady && job.caption_to_comment === true),
           commentReady,
         };
         posted = await postToGroup(activePage, request, postItem, gID, postOpts);
@@ -472,7 +477,9 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         await runLog({
           level: 'success',
           message: `โพสต์สำเร็จ: ${job.title} → กลุ่ม ${gID}${
-            captionResult ? (captionResult.commented ? ' · รูปอย่างเดียว คอมเมนต์แคปชันแล้ว' : ` · รูปอย่างเดียว ${captionResult.note ?? 'แคปชันรอคอมเมนต์'}`) : ''
+            captionResult
+              ? ` · ${captionResult.mode === 'short_text' ? 'ข้อความสั้น' : 'รูปอย่างเดียว'} ${captionResult.commented ? 'คอมเมนต์แคปชันแล้ว' : captionResult.note ?? 'แคปชันรอคอมเมนต์'}`
+              : ''
           }`,
           assignment_id: item.assignment_id,
           user_id: user.id,

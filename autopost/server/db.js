@@ -1417,7 +1417,9 @@ async function getFindLinkHints(groupIds = [], jobIds = []) {
   if (jids.length) {
     // post_text ผ่าน to_jsonb — ฐานที่ยังไม่มีคอลัมน์ (เพิ่ม 8 ธ.ค. 2569) ไม่ล้ม
     const { rows } = await query(
-      `SELECT id, caption, image_ref, to_jsonb(j)->>'post_text' AS post_text FROM jobs j WHERE id = ANY($1::varchar[])`,
+      `SELECT id, caption, image_ref, to_jsonb(j)->>'post_text' AS post_text,
+              to_jsonb(j)->>'caption_to_comment' AS caption_to_comment
+         FROM jobs j WHERE id = ANY($1::varchar[])`,
       [jids]
     );
     for (const r of rows) {

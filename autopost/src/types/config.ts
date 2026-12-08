@@ -102,6 +102,8 @@ export interface DynamicJob {
   image_ref?: string;
   /** ข้อความสั้นในตัวโพสต์ (ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis · 8 ธ.ค. 2569) */
   post_text?: string | null;
+  /** ใบสั่ง "รูป + คอมเมนต์" จาก Jarvis (8 ธ.ค. 2569) — โพสต์แค่รูป แคปชันไปคอมเมนต์ ไม่ต้องเปิดสวิตช์บัญชี */
+  caption_to_comment?: boolean | null;
 }
 
 export interface DynamicAssignment {

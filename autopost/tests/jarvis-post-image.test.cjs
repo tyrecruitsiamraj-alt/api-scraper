@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, linkMatchHint } = require('../server/jarvis-post-image');
+const { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, captionToCommentFor, noApplyLink, linkMatchHint } = require('../server/jarvis-post-image');
 
 // รูปแนบโพสต์จาก Jarvis (17 พ.ย. 2569) — รับเฉพาะลิงก์ https ของ Jarvis · ไม่มีรูป = ไม่โพสต์
 const ID = '3f6c1a52-8d4e-4b7a-9c21-5e0f7b9d2a10';
@@ -59,4 +59,30 @@ test('ข้อความที่ใช้หาลิงก์ = ข้อ�
   assert.deepEqual(linkMatchHint({ caption: full, post_text: null, image_ref: null }), { caption: full, imageOnly: false });
   // ไม่มีอะไรเลย ไม่นับว่ารูปอย่างเดียว
   assert.deepEqual(linkMatchHint({ caption: '', post_text: '', image_ref: '' }), { caption: '', imageOnly: false });
+});
+
+test('รูป + คอมเมนต์ (Jarvis 8 ธ.ค. 2569): ต้องมีรูป · แคปชันไปคอมเมนต์ · หาลิงก์แบบรูปอย่างเดียว', () => {
+  assert.equal(postModeIssue('image_comment', OK), null);
+  assert.match(postModeIssue('image_comment', null), /รูป \+ คอมเมนต์.*ยังไม่ได้แนบรูป/);
+  assert.equal(imageRefFor('image_comment', OK), OK);
+  assert.equal(captionToCommentFor('image_comment'), true);
+  assert.equal(captionToCommentFor('short_comment'), false);
+  assert.equal(captionToCommentFor('caption_image'), false);
+  assert.equal(noApplyLink('image_comment'), false);
+  assert.equal(shortTextFor('image_comment', 'x'), null);
+  const full = 'รับสมัครพนักงาน\nสมัครงานได้ที่ : https://jarvis.example/apply/p/abc';
+  assert.deepEqual(linkMatchHint({ caption: full, post_text: null, image_ref: OK, caption_to_comment: true }), { caption: '', imageOnly: true });
+});
+
+test('ข้อความสั้นอย่างเดียว (Jarvis 8 ธ.ค. 2569): รูปไม่บังคับ · ไม่มีลิงก์สมัครในโพสต์ · ไม่คอมเมนต์', () => {
+  assert.equal(postModeIssue('short_only', null), null);
+  assert.equal(postModeIssue('short_only', OK), null);
+  assert.equal(imageRefFor('short_only', OK), OK);
+  assert.equal(imageRefFor('short_only', null), null);
+  assert.equal(noApplyLink('short_only'), true);
+  assert.equal(noApplyLink('image_only'), true);
+  assert.equal(noApplyLink('caption_only'), false);
+  assert.equal(captionToCommentFor('short_only'), false);
+  assert.equal(shortTextFor('short_only', 'x'), null);
+  assert.equal(isImageOnly('short_only'), false);
 });

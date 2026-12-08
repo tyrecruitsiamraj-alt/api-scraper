@@ -44,13 +44,34 @@ function postModeIssue(postMode, imageUrl) {
   if (mode === 'image_only') return imageUrl ? null : 'ใบสั่งแบบ "รูปอย่างเดียว" ยังไม่ได้แนบรูปใน Jarvis';
   // ข้อความสั้น + คอมเมนต์ (Jarvis 8 ธ.ค. 2569) — แนบรูปหรือไม่ก็ได้
   if (mode === 'short_comment') return null;
+  // รูป + คอมเมนต์ (Jarvis 8 ธ.ค. 2569) — โพสต์แค่รูป แคปชันเต็มไปคอมเมนต์แรก ⇒ ต้องมีรูป
+  if (mode === 'image_comment') return imageUrl ? null : 'ใบสั่งแบบ "รูป + คอมเมนต์" ยังไม่ได้แนบรูปใน Jarvis';
+  // ข้อความสั้นอย่างเดียว (Jarvis 8 ธ.ค. 2569) — แนบรูปหรือไม่ก็ได้
+  if (mode === 'short_only') return null;
   return `ไม่รู้จักแบบโพสต์ "${mode}"`;
 }
 
 /** image_ref ที่จะเก็บที่ jobs — มีรูปเฉพาะแบบ "ข้อความ + รูป" / "รูปอย่างเดียว" / "ข้อความสั้น + คอมเมนต์" ที่แนบรูป */
 function imageRefFor(postMode, imageUrl) {
   const mode = String(postMode || '');
-  return (mode === 'caption_image' || mode === 'image_only' || mode === 'short_comment') && imageUrl ? imageUrl : null;
+  return (mode === 'caption_image' || mode === 'image_only' || mode === 'short_comment' || mode === 'image_comment' || mode === 'short_only') && imageUrl
+    ? imageUrl
+    : null;
+}
+
+/** "รูป + คอมเมนต์" (Jarvis 8 ธ.ค. 2569) = ใบสั่งบอกเองว่าแคปชันไปคอมเมนต์ ไม่ต้องเปิดสวิตช์บัญชี (jobs.caption_to_comment) */
+function captionToCommentFor(postMode) {
+  return String(postMode || '') === 'image_comment';
+}
+
+/**
+ * แบบที่ตัวโพสต์ไม่มีลิงก์สมัคร = ไม่เก็บ apply_link/group_links ที่งาน (worker จะได้ไม่ต่อท้ายลิงก์ให้)
+ * - "รูปอย่างเดียว" ไม่มีข้อความ
+ * - "ข้อความสั้นอย่างเดียว" (Jarvis 8 ธ.ค. 2569) ≤130 ตัว คนโทรเบอร์ในข้อความ — ต่อลิงก์ท้าย = เกิน 130
+ */
+function noApplyLink(postMode) {
+  const mode = String(postMode || '');
+  return mode === 'image_only' || mode === 'short_only';
 }
 
 /**
@@ -73,15 +94,17 @@ function isImageOnly(postMode) {
  * ข้อความที่ใช้หาลิงก์โพสต์ของงานนี้ในกลุ่มภายหลัง (Jarvis 8 ธ.ค. 2569 · ลองโพสต์จริงแล้วหาลิงก์ไม่เจอ)
  * ต้องเทียบกับข้อความที่อยู่ในตัวโพสต์จริง:
  * - "ข้อความสั้น + คอมเมนต์" ในโพสต์มีแค่ข้อความสั้น (jobs.post_text) แคปชันเต็มอยู่คอมเมนต์ → เทียบข้อความสั้น
- * - "รูปอย่างเดียว" (jobs.caption ว่าง + มีรูป) ไม่มีข้อความให้เทียบ → imageOnly = true
+ * - "รูปอย่างเดียว" (jobs.caption ว่าง + มีรูป) / "รูป + คอมเมนต์" (jobs.caption_to_comment) ไม่มีข้อความให้เทียบ → imageOnly = true
  *   ตัวหาลิงก์จะหยิบได้ก็ต่อเมื่อหน้าโพสต์ของบัญชีนี้ในกลุ่มนั้นเหลือโพสต์ที่ยังไม่มีแถวไหนใช้แค่โพสต์เดียว
  * - แบบอื่น → แคปชันเต็มเหมือนเดิม
  */
 function linkMatchHint(job) {
-  const caption = String(job?.caption || '').trim();
+  // "รูป + คอมเมนต์" ตัวโพสต์มีแค่รูป แคปชันอยู่คอมเมนต์ → หาแบบรูปอย่างเดียว
+  const toComment = job?.caption_to_comment === true || job?.caption_to_comment === 'true';
+  const caption = toComment ? '' : String(job?.caption || '').trim();
   const postText = String(job?.post_text || '').trim();
   const imageOnly = !caption && !postText && Boolean(String(job?.image_ref || '').trim());
   return { caption: postText || caption, imageOnly };
 }
 
-module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, linkMatchHint, allowedHosts };
+module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, captionToCommentFor, noApplyLink, linkMatchHint, allowedHosts };

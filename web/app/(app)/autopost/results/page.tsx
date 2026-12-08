@@ -61,7 +61,7 @@ function CaptionTestCard({ since, rows }: { since: string; rows: CaptionTestRow[
           <TableBody>
             {rows.map((r) => (
               <TableRow key={String(r.image_only)}>
-                <TableCell className="font-medium">{r.image_only ? 'รูปอย่างเดียว แคปชันในคอมเมนต์' : 'แบบเดิม แคปชันในโพสต์'}</TableCell>
+                <TableCell className="font-medium">{r.image_only ? 'แคปชันในคอมเมนต์' : 'แคปชันในโพสต์'}</TableCell>
                 <TableCell className="text-right tabular-nums">{r.posts}</TableCell>
                 <TableCell className="text-right tabular-nums">{perPost(r.reactions, r.posts)} <span className="text-muted-foreground">(รวม {r.reactions})</span></TableCell>
                 <TableCell className="text-right tabular-nums">{perPost(r.comments, r.posts)} <span className="text-muted-foreground">(รวม {r.comments})</span></TableCell>
