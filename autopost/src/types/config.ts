@@ -32,6 +32,8 @@ export interface PostItem {
   image_ref?: string;
   /** path ไฟล์รูปในเครื่อง worker ที่ resolve แล้ว (setInputFiles) */
   imagePath?: string;
+  /** ข้อความสั้นในตัวโพสต์ (ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis) — แคปชันเต็มไปคอมเมนต์ */
+  post_text?: string;
 }
 
 /** Types for Worker Bot config (User4Worker) */
@@ -98,6 +100,8 @@ export interface DynamicJob {
   comment_reply?: string;
   status?: string;
   image_ref?: string;
+  /** ข้อความสั้นในตัวโพสต์ (ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis · 8 ธ.ค. 2569) */
+  post_text?: string | null;
 }
 
 export interface DynamicAssignment {

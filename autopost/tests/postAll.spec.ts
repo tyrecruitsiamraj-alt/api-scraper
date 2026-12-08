@@ -318,17 +318,27 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
 
     /** บัญชีทดลองแคปชันในคอมเมนต์: ต้องเขียนฐานตรงได้ (เก็บแคปชันที่รอคอมเมนต์) ไม่งั้นโพสต์แบบเดิม */
     let captionToComment = false;
-    if (captionCommentLib.captionInCommentOn(user)) {
+    /**
+     * เครื่องนี้คอมเมนต์ภายหลังได้ไหม — ใช้กับบัญชีที่เปิดสวิตช์ และใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis (8 ธ.ค. 2569)
+     * ใบสั่งแบบนั้นไม่ต้องเปิดสวิตช์บัญชี (คนสั่งเลือกแบบโพสต์เองใน Jarvis)
+     */
+    let commentReady = false;
+    const hasShortOrder = planItems.some((i) => Boolean(config.jobs.find((j) => j.id === i.job_id)?.post_text?.trim()));
+    const accountFlag = captionCommentLib.captionInCommentOn(user);
+    if (accountFlag || hasShortOrder) {
       try {
         if (!process.env.DATABASE_URL) throw new Error('เครื่องนี้ไม่ได้ต่อฐานข้อมูลตรง');
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         await captionCommentLib.ensureCaptionCommentColumns(require('../server/db'));
-        captionToComment = true;
-        await runLog({ level: 'info', message: 'บัญชีนี้ทดลองโพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชันใต้โพสต์', user_id: user.id, meta: { kind: 'caption_in_comment' } });
+        commentReady = true;
+        captionToComment = accountFlag;
+        if (accountFlag) {
+          await runLog({ level: 'info', message: 'บัญชีนี้ทดลองโพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชันใต้โพสต์', user_id: user.id, meta: { kind: 'caption_in_comment' } });
+        }
       } catch (e) {
         await runLog({
           level: 'warn',
-          message: `เปิดทดลองแคปชันในคอมเมนต์ไว้ แต่รอบนี้โพสต์แบบเดิม: ${String((e as Error).message).slice(0, 160)}`,
+          message: `${accountFlag ? 'เปิดทดลองแคปชันในคอมเมนต์ไว้' : 'มีใบสั่งแบบรูป + ข้อความสั้น'} แต่รอบนี้โพสต์แคปชันเต็มแบบเดิม: ${String((e as Error).message).slice(0, 160)}`,
           user_id: user.id,
         });
       }
@@ -391,6 +401,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         groupID: [item.fb_group_id],
         image_ref: job.image_ref,
         imagePath: imagePath || undefined,
+        post_text: job.post_text?.trim() || undefined,
       };
       const gID = item.fb_group_id;
       await runLog({
@@ -425,6 +436,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
           groupId: gID,
           joinBudget,
           captionToComment,
+          commentReady,
         };
         posted = await postToGroup(activePage, request, postItem, gID, postOpts);
         captionResult = postOpts.captionComment ?? captionResult;

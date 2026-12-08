@@ -42,13 +42,25 @@ function postModeIssue(postMode, imageUrl) {
   if (mode === 'caption_only') return null;
   if (mode === 'caption_image') return imageUrl ? null : 'ใบสั่งแบบ "ข้อความ + รูป" ยังไม่ได้แนบรูปใน Jarvis';
   if (mode === 'image_only') return imageUrl ? null : 'ใบสั่งแบบ "รูปอย่างเดียว" ยังไม่ได้แนบรูปใน Jarvis';
+  if (mode === 'short_comment') return imageUrl ? null : 'ใบสั่งแบบ "รูป + ข้อความสั้น" ยังไม่ได้แนบรูปใน Jarvis';
   return `ไม่รู้จักแบบโพสต์ "${mode}"`;
 }
 
-/** image_ref ที่จะเก็บที่ jobs — มีรูปเฉพาะแบบ "ข้อความ + รูป" / "รูปอย่างเดียว" */
+/** image_ref ที่จะเก็บที่ jobs — มีรูปเฉพาะแบบ "ข้อความ + รูป" / "รูปอย่างเดียว" / "รูป + ข้อความสั้น" */
 function imageRefFor(postMode, imageUrl) {
   const mode = String(postMode || '');
-  return (mode === 'caption_image' || mode === 'image_only') && imageUrl ? imageUrl : null;
+  return (mode === 'caption_image' || mode === 'image_only' || mode === 'short_comment') && imageUrl ? imageUrl : null;
+}
+
+/**
+ * "รูป + ข้อความสั้น" (Jarvis 8 ธ.ค. 2569 · post_mode = short_comment) — ข้อความสั้นจาก Jarvis (job_snapshot.short_text)
+ * อยู่ในตัวโพสต์กับรูป · แคปชันเต็ม + ลิงก์สมัครไปคอมเมนต์แรก · ไม่ใช่แบบนี้ / ไม่มีข้อความ = null
+ */
+const SHORT_TEXT_MAX = 130;
+function shortTextFor(postMode, shortText) {
+  if (String(postMode || '') !== 'short_comment') return null;
+  const t = typeof shortText === 'string' ? shortText.trim() : '';
+  return t ? t.slice(0, SHORT_TEXT_MAX) : null;
 }
 
 /** "รูปอย่างเดียว" = โพสต์แค่รูป ไม่มีข้อความ ไม่ตรวจข้อความ ไม่แทน/ต่อท้ายลิงก์สมัคร */
@@ -56,4 +68,4 @@ function isImageOnly(postMode) {
   return String(postMode || '') === 'image_only';
 }
 
-module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, allowedHosts };
+module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, allowedHosts };

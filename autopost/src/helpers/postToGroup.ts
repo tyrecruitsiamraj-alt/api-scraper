@@ -6,7 +6,7 @@ import { varyCaptionForGroup } from './captionVariation';
 import { commentCaptionOnPost } from './commentCaption';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const captionComment = require('../../server/caption-comment') as {
-  splitCaption: (o: { enabled: boolean; imageAttached: boolean; caption: string }) => { postText: string; commentText: string };
+  splitCaption: (o: { enabled: boolean; imageAttached: boolean; caption: string; shortText?: string }) => { postText: string; commentText: string };
   latestCaptionPost: (db: unknown, m: { userId?: string; groupId: string; jobId?: string | null }) => Promise<{ id: string; post_link: string | null; post_status: string | null } | null>;
   markCaptionComment: (db: unknown, where: { postLogId?: string }, r: { posted: boolean; note: string | null }) => Promise<void>;
 };
@@ -54,6 +54,11 @@ export interface PostToGroupOptions {
   postError?: string;
   /** บัญชีทดลอง "โพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชัน" (server/caption-comment.js) */
   captionToComment?: boolean;
+  /**
+   * เครื่องนี้คอมเมนต์ภายหลังได้ (ต่อฐานตรง + มีคอลัมน์รอคอมเมนต์) — ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis ใช้ตัวนี้
+   * แทนสวิตช์รายบัญชี · ไม่พร้อม = โพสต์แคปชันเต็มกับรูปแบบเดิม (โพสต์ว่าง/ลิงก์หายไม่ได้)
+   */
+  commentReady?: boolean;
   /** ผล: โพสต์รอบนี้เป็นแบบรูปอย่างเดียว + คอมเมนต์แคปชันแล้วหรือยัง (postAll ใช้เขียน log) */
   captionComment?: { mode: 'image_only'; commented: boolean; note: string | null };
 }
@@ -622,12 +627,22 @@ export async function postToGroup(
     fullCaption = varyCaptionForGroup(fullCaption, gID, normalizeGroupName(groupName));
 
     // บัญชีทดลอง (29 พ.ย. 2569): โพสต์แค่รูป แคปชันไปคอมเมนต์ใต้โพสต์ · แนบรูปไม่ได้/ไม่มีแคปชัน = โพสต์แบบเดิม
-    const split = captionComment.splitCaption({ enabled: Boolean(options.captionToComment), imageAttached, caption: fullCaption });
+    // ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis (8 ธ.ค. 2569): ข้อความสั้นอยู่กับรูป แคปชันเต็ม (ลิงก์ของกลุ่มนี้) ไปคอมเมนต์ — ไม่ต้องเปิดสวิตช์บัญชี
+    const shortText = postItem.post_text?.trim() || '';
+    const shortMode = Boolean(shortText) && Boolean(options.commentReady);
+    const split = captionComment.splitCaption({
+      enabled: Boolean(options.captionToComment) || shortMode,
+      imageAttached,
+      caption: fullCaption,
+      shortText: shortMode ? shortText : '',
+    });
     const commentText = split.commentText;
     if (commentText) {
       fullCaption = split.postText;
-      console.log(`🖼️ [${userLabel}] โพสต์รูปอย่างเดียว แคปชันจะไปอยู่ในคอมเมนต์`);
-    } else if (options.captionToComment) {
+      console.log(`🖼️ [${userLabel}] ${fullCaption ? 'โพสต์รูป + ข้อความสั้น' : 'โพสต์รูปอย่างเดียว'} แคปชันจะไปอยู่ในคอมเมนต์`);
+    } else if (shortText && !options.commentReady) {
+      console.log(`📝 [${userLabel}] ใบสั่งแบบรูป + ข้อความสั้น แต่เครื่องนี้คอมเมนต์ภายหลังไม่ได้ — โพสต์แคปชันเต็มกับรูปแทน`);
+    } else if (options.captionToComment || shortText) {
       console.log(`📝 [${userLabel}] ${imageAttached ? 'งานนี้ไม่มีแคปชัน' : 'แนบรูปไม่สำเร็จ'} — โพสต์แบบมีแคปชันตามเดิม`);
     }
 

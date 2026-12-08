@@ -69,3 +69,10 @@ test('หาแถวโพสต์ล่าสุดของบัญชี+�
   assert.deepEqual(db.calls[0].params, ['u_8k2m', '123456789012345', 'jv-lbm6909002']);
   assert.equal(await latestCaptionPost(fakeDb([row]), { userId: '', groupId: '123456789012345' }), null);
 });
+
+test('ใบสั่งรูป + ข้อความสั้น: ข้อความสั้นอยู่กับรูป แคปชันเต็มไปคอมเมนต์ · แนบรูปไม่ได้ = แคปชันเต็มในโพสต์', () => {
+  const short = 'รับสมัครพนักงานขับรถผู้บริหาร รายได้ 18,000++ บาท/เดือน โทร 0900000000 (คุณทดสอบ)';
+  assert.deepEqual(splitCaption({ enabled: true, imageAttached: true, caption, shortText: short }), { postText: short, commentText: caption });
+  assert.deepEqual(splitCaption({ enabled: true, imageAttached: false, caption, shortText: short }), { postText: caption, commentText: '' });
+  assert.deepEqual(splitCaption({ enabled: false, imageAttached: true, caption, shortText: short }), { postText: caption, commentText: '' });
+});

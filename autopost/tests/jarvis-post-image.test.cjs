@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly } = require('../server/jarvis-post-image');
+const { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor } = require('../server/jarvis-post-image');
 
 // รูปแนบโพสต์จาก Jarvis (17 พ.ย. 2569) — รับเฉพาะลิงก์ https ของ Jarvis · ไม่มีรูป = ไม่โพสต์
 const ID = '3f6c1a52-8d4e-4b7a-9c21-5e0f7b9d2a10';
@@ -32,4 +32,17 @@ test('image_ref เก็บเฉพาะแบบที่มีรูป · 
   assert.equal(imageRefFor('caption_only', OK), null);
   assert.equal(isImageOnly('image_only'), true);
   assert.equal(isImageOnly('caption_image'), false);
+});
+
+test('รูป + ข้อความสั้น (Jarvis 8 ธ.ค. 2569): ต้องมีรูป · เก็บรูป · ข้อความสั้นใช้เฉพาะแบบนี้ ไม่เกิน 130 ตัว', () => {
+  assert.equal(postModeIssue('short_comment', OK), null);
+  assert.match(postModeIssue('short_comment', null), /ยังไม่ได้แนบรูป/);
+  assert.equal(imageRefFor('short_comment', OK), OK);
+  assert.equal(isImageOnly('short_comment'), false);
+  const short = 'รับสมัครพนักงานรับรถจอด รายได้ 18,200++ บาท/เดือน โซนลาดพร้าว โทร 0900000000 (คุณทดสอบ)';
+  assert.equal(shortTextFor('short_comment', `  ${short}  `), short);
+  assert.equal(shortTextFor('caption_image', short), null);
+  assert.equal(shortTextFor('short_comment', '   '), null);
+  assert.equal(shortTextFor('short_comment', undefined), null);
+  assert.equal(shortTextFor('short_comment', 'ก'.repeat(200)).length, 130);
 });

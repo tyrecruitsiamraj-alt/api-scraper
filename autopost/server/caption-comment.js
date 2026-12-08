@@ -48,10 +48,11 @@ function captionInCommentOn(user) {
  * แยกแคปชันออกจากโพสต์: คืน { postText, commentText }
  * ใช้ได้เมื่อเปิดสวิตช์ + แนบรูปได้ + มีแคปชัน · ไม่งั้นโพสต์แบบเดิม
  */
-function splitCaption({ enabled, imageAttached, caption }) {
+function splitCaption({ enabled, imageAttached, caption, shortText }) {
   const text = String(caption || '');
   if (!enabled || !imageAttached || !text.trim()) return { postText: text, commentText: '' };
-  return { postText: '', commentText: text };
+  // ใบสั่ง "รูป + ข้อความสั้น" จาก Jarvis (8 ธ.ค. 2569) = ข้อความสั้นอยู่กับรูป · ไม่มี = รูปอย่างเดียวแบบเดิม
+  return { postText: String(shortText || '').trim(), commentText: text };
 }
 
 /** แคปชันที่ยังไม่ได้คอมเมนต์ของโพสต์นี้ · ไม่มี/คอมเมนต์แล้ว/เกิน 14 วัน = null */

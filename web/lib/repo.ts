@@ -18,7 +18,7 @@ import { renderPoster } from '../../src/core/poster.js';
 import { applyTrustedPosterFacts } from '../../src/core/campaign-facts.js';
 import { postCaptionIssues } from '../../src/core/post-caption-check.js';
 import { groupLinkIssues, parseGroupLinks } from '../../autopost/server/group-apply-link.js';
-import { imageRefFor, isImageOnly, jarvisImageUrl, postModeIssue } from '../../autopost/server/jarvis-post-image.js';
+import { imageRefFor, isImageOnly, jarvisImageUrl, postModeIssue, shortTextFor } from '../../autopost/server/jarvis-post-image.js';
 import { normalizePosterLayout, normalizePosterStandard, posterFieldsForQuality, posterStandardFromFields, POSTER_TEMPLATE_ID, POSTER_TEMPLATE_VERSION, withPosterTemplate, buildPosterSvg } from '../../src/core/poster-template.js';
 import type { PosterLayout, PosterStandard } from '../../src/core/poster-template.js';
 import { evaluateResumeQualification } from '../../src/core/resume-qualification.js';
@@ -3688,6 +3688,8 @@ export type JarvisPostOrder = {
   post_mode: string;
   /** ลิงก์รูปจาก Jarvis (job_snapshot.image_url) — แบบ "ข้อความ + รูป" เท่านั้น · null = ไม่มีรูป */
   image_url: string | null;
+  /** ข้อความสั้นในตัวโพสต์ (job_snapshot.short_text) — แบบ "รูป + ข้อความสั้น" เท่านั้น · แคปชันเต็มไปคอมเมนต์ */
+  post_text: string | null;
   group_names: string[];
   issues: string[];
   account_id: string | null;
@@ -3766,9 +3768,32 @@ const POST_MODE_LABEL: Record<string, string> = {
   caption_only: 'caption อย่างเดียว',
   caption_image: 'caption + รูป',
   image_only: 'รูปอย่างเดียว',
+  short_comment: 'รูป + ข้อความสั้น · caption ในคอมเมนต์',
 };
 export function postModeLabel(mode: string): string {
   return POST_MODE_LABEL[mode] ?? mode;
+}
+
+/**
+ * jobs.post_text (8 ธ.ค. 2569) — ข้อความสั้นของใบสั่ง "รูป + ข้อความสั้น" · เพิ่มอย่างเดียว
+ * worker อ่านตาราง jobs อยู่ ⇒ รอล็อกไม่เกิน 3 วิ ไม่ต่อคิวยาว (บทเรียน 24 พ.ย. 2569 ช่องต่อฐานเต็ม)
+ */
+let jobsPostTextReady = false;
+async function ensureJobsPostTextColumn(): Promise<void> {
+  if (jobsPostTextReady) return;
+  const client = await pool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SET LOCAL lock_timeout = '3s'`);
+    await client.query(`ALTER TABLE ${AP}.jobs ADD COLUMN IF NOT EXISTS post_text TEXT`);
+    await client.query('COMMIT');
+    jobsPostTextReady = true;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** id ของงาน/assignment ใน Auto-Post ที่สร้างจากใบขอ — คงที่ เพื่อกันสั่งซ้ำ */
@@ -3992,6 +4017,9 @@ export async function listJarvisPostOrders(opts: { requestNos?: string[]; skipSy
     const imageUrl = jarvisImageUrl(s.image_url);
     const modeIssue = postModeIssue(postMode, imageUrl);
     if (modeIssue) issues.push(modeIssue);
+    // "รูป + ข้อความสั้น" (Jarvis 8 ธ.ค. 2569) — ข้อความสั้นอยู่กับรูป แคปชันเต็มไปคอมเมนต์ · ไม่มีข้อความสั้น = ยังโพสต์ไม่ได้
+    const postText = shortTextFor(postMode, s.short_text);
+    if (postMode === 'short_comment' && !postText) issues.push('ใบสั่งแบบ "รูป + ข้อความสั้น" ยังไม่มีข้อความสั้นจาก Jarvis');
     // ลิงก์สมัครแยกกลุ่ม: ข้อความต้องยังมีลิงก์เดิม ไม่งั้น worker แทนลิงก์ของกลุ่มไม่ได้
     const applyLink = !isImageOnly(postMode) && typeof s.apply_link === 'string' && s.apply_link.trim() ? s.apply_link.trim() : null;
     const groupLinks = isImageOnly(postMode) ? [] : parseGroupLinks(s.group_links);
@@ -4131,6 +4159,7 @@ export async function listJarvisPostOrders(opts: { requestNos?: string[]; skipSy
       group_links: groupLinks,
       post_mode: postMode,
       image_url: imageUrl,
+      post_text: postText,
       group_names: groupIds.map((id) => groupNames.get(id) ?? id),
       issues,
       account_id: account?.id ?? null,
@@ -4178,6 +4207,7 @@ export async function repostJarvisOrder(requestNo: string, groupIds: string[], r
   const captionIssues = isImageOnly(order.post_mode) ? [] : postCaptionIssues(order.caption);
   const modeIssue = postModeIssue(order.post_mode, order.image_url);
   if (modeIssue) captionIssues.push(modeIssue);
+  if (order.post_mode === 'short_comment' && !order.post_text) captionIssues.push('ใบสั่งแบบ "รูป + ข้อความสั้น" ยังไม่มีข้อความสั้นจาก Jarvis');
   if (captionIssues.length) throw new Error(`ยังโพสต์ไม่ได้: ${captionIssues.join(', ')}`);
 
   const wanted = [...new Set(groupIds.map(String).filter(Boolean))];
@@ -4215,17 +4245,18 @@ export async function repostJarvisOrder(requestNo: string, groupIds: string[], r
   const jobId = jarvisPostJobId(requestNo);
   const queueId = autopostId();
   await q(`ALTER TABLE ${AP}.jobs ADD COLUMN IF NOT EXISTS group_links JSONB`);
+  await ensureJobsPostTextColumn();
   const client = await pool().connect();
   try {
     await client.query('BEGIN');
     // บัญชีที่มีงานอยู่แล้ว ไม่ปฏิเสธ — งานใหม่ต่อคิว worker รับทีละงานต่อบัญชีเอง (ล็อกต่อบัญชีใน claim)
     // รอบโพสต์ซ้ำใช้ลิงก์แยกกลุ่มชุดล่าสุดจาก Jarvis ด้วย (worker แทนลิงก์ตอนโพสต์ — autopost/server/group-apply-link.js)
     await client.query(
-      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref)
-       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6)
+      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref, post_text)
+       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6, $7)
        ON CONFLICT (id) DO UPDATE SET caption = EXCLUDED.caption, apply_link = EXCLUDED.apply_link, group_links = EXCLUDED.group_links,
-         image_ref = EXCLUDED.image_ref`,
-      [jobId, `${order.position} · ${requestNo}`, order.caption, order.apply_link, order.group_links.length ? JSON.stringify(order.group_links) : null, imageRefFor(order.post_mode, order.image_url)],
+         image_ref = EXCLUDED.image_ref, post_text = EXCLUDED.post_text`,
+      [jobId, `${order.position} · ${requestNo}`, order.caption, order.apply_link, order.group_links.length ? JSON.stringify(order.group_links) : null, imageRefFor(order.post_mode, order.image_url), order.post_text],
     );
     const prior = await client.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${AP}.assignments WHERE id = $1 OR id LIKE $1 || '-r%'`,
@@ -4285,6 +4316,7 @@ export async function postJarvisOrder(requestNo: string, requestedBy: string | n
   let groupCount = 0;
   await q(`ALTER TABLE ${AP}.post_run_queue ADD COLUMN IF NOT EXISTS target_worker VARCHAR(255)`);
   await q(`ALTER TABLE ${AP}.jobs ADD COLUMN IF NOT EXISTS group_links JSONB`);
+  await ensureJobsPostTextColumn();
   const client = await pool().connect();
   try {
     await client.query('BEGIN');
@@ -4321,11 +4353,11 @@ export async function postJarvisOrder(requestNo: string, requestedBy: string | n
     // ลิงก์สมัครแยกกลุ่ม (apply_link เดิม + group_links) เก็บไว้ที่งาน worker แทนลิงก์ตอนโพสต์ลงแต่ละกลุ่ม
     const groupLinks = parseGroupLinks(snapshot.rows[0].group_links);
     await client.query(
-      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref)
-       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6)
+      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref, post_text)
+       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6, $7)
        ON CONFLICT (id) DO UPDATE SET caption = EXCLUDED.caption, title = EXCLUDED.title,
-         apply_link = EXCLUDED.apply_link, group_links = EXCLUDED.group_links, image_ref = EXCLUDED.image_ref`,
-      [jobId, `${order.position} · ${requestNo}`, order.caption, isImageOnly(order.post_mode) ? null : snapshot.rows[0].apply_link, groupLinks.length && !isImageOnly(order.post_mode) ? JSON.stringify(groupLinks) : null, imageRefFor(order.post_mode, order.image_url)],
+         apply_link = EXCLUDED.apply_link, group_links = EXCLUDED.group_links, image_ref = EXCLUDED.image_ref, post_text = EXCLUDED.post_text`,
+      [jobId, `${order.position} · ${requestNo}`, order.caption, isImageOnly(order.post_mode) ? null : snapshot.rows[0].apply_link, groupLinks.length && !isImageOnly(order.post_mode) ? JSON.stringify(groupLinks) : null, imageRefFor(order.post_mode, order.image_url), order.post_text],
     );
     const prior = await client.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${AP}.assignments WHERE id = $1 OR id LIKE $1 || '-r%'`,
