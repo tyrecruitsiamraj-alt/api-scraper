@@ -96,7 +96,7 @@ export function rejectJarvisScrapeParams(taskId, error) {
 }
 
 /**
- * งาน Scrap ที่รอคิวเพราะเครื่องเข้าเว็บไม่ได้: ใบใน Jarvis คง "กำลังทำ" แต่จดเหตุไว้ใน notes (โควต้าเต็มไม่ใช้ตัวนี้แล้ว ตีกลับทันที)
+ * งาน Scrap ที่รอคิว (เครื่องเข้าเว็บไม่ได้ · โควต้าวันนี้เต็ม): ใบใน Jarvis คง "กำลังทำ" แต่จดเหตุ "รอคิว: …" ไว้ใน notes ให้ Jarvis โชว์
  * $1 = scrape task id · $2 = notes
  */
 export const WAIT_JARVIS_SCRAPE_SQL = `UPDATE "jarvis_rm".job_posting_requests r

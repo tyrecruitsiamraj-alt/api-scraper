@@ -12,11 +12,11 @@ export function requireSuccessfulScrapeTaskResult(result) {
   if (result?.runStatus === 'offline') {
     throw offlineError(result.error || 'เครื่องค้นหาเข้าเว็บหางานไม่ได้', result.cooldownUntil ? new Date(result.cooldownUntil) : networkRetryAt());
   }
-  // โควต้าวันนี้เต็ม: จบคิวทันที ไม่ลองซ้ำ ไม่รอ — ตีกลับใบใน Jarvis ให้คนสั่งใหม่เอง
-  if (result?.runStatus === 'quota_full') {
-    const err = new Error(result.error || 'โควต้าค้นหาวันนี้เต็มแล้ว');
-    err.final = true;
-    throw err;
+  // โควต้าวันนี้เต็ม: รอคิวถึงเวลาโควต้านับใหม่ ไม่นับรอบลองใหม่ ไม่ตีกลับ (เจ้าของ 8 ธ.ค. 2569)
+  // ใบใน Jarvis คง "กำลังทำ" พร้อมเหตุ "รอคิว … จะค้นต่อเอง <วันเวลา>" (WAIT_JARVIS_SCRAPE_SQL) ให้คนสั่งเห็นว่ารออยู่
+  if (result?.runStatus === 'quota_wait') {
+    const retryAt = result.cooldownUntil ? new Date(result.cooldownUntil) : nextQuotaReset();
+    throw cooldownError(result.error || quotaWaitNote(retryAt), retryAt, { waiting: true });
   }
   if (result?.runStatus === 'cooldown' && result.cooldownUntil) {
     throw cooldownError(result.error || 'connector cooling down', result.cooldownUntil);
@@ -79,6 +79,21 @@ export function nextQuotaReset(now = Date.now()) {
   const local = new Date(now + BKK_MS);
   const nextMidnightUtc = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + 1) - BKK_MS;
   return new Date(nextMidnightUtc + 5 * 60 * 1000);
+}
+
+/** เวลาไทยแบบสั้น เช่น 9 ธ.ค. 00:05 */
+export function bangkokShortTime(at) {
+  return new Date(at).toLocaleString('th-TH', {
+    timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+/**
+ * เหตุที่ใบ Scrap รอคิวเพราะโควต้าวันนี้เต็ม — คำเดียวกันทั้งตอนรับใบจาก Jarvis และตอนเครื่องค้นเจอเพดานกลางทาง
+ * ขึ้นต้น "รอคิว:" เสมอ (Jarvis ใช้คำนี้แยกใบที่รอคิวออกจากใบที่กำลังค้นจริง)
+ */
+export function quotaWaitNote(retryAt = nextQuotaReset()) {
+  return `รอคิว: โควต้าค้นหาวันนี้เต็มแล้ว จะค้นต่อเอง ${bangkokShortTime(retryAt)}`;
 }
 
 /**

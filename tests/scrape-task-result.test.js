@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { classifyScrapeTaskResult, dailyRemaining, isNetworkError, networkRetryAt, nextQuotaReset, offlineWaitExpired, requireSuccessfulScrapeTaskResult } from '../src/core/scrape-task-result.js';
+import { classifyScrapeTaskResult, dailyRemaining, isNetworkError, networkRetryAt, nextQuotaReset, offlineWaitExpired, quotaWaitNote, requireSuccessfulScrapeTaskResult } from '../src/core/scrape-task-result.js';
 import { scrapeFailNote } from '../src/core/jarvis-scrape-status.js';
 
 test('queue accepts a completed or partial scrape task result', () => {
@@ -57,8 +57,8 @@ test('โควต้านับใหม่หลังเที่ยงค�
   assert.equal(nextQuotaReset(Date.parse('2026-11-21T00:01:00+07:00')).toISOString(), new Date('2026-11-22T00:05:00+07:00').toISOString());
 });
 
-// 26 พ.ย. 2569: โควต้าเต็มแล้วเก็บไว้ในคิว Jarvis ขึ้นแค่ "กำลังทำ" คนสั่งไม่รู้ว่าต่อคิวอยู่ → ตีกลับทันทีพร้อมเหตุ
-test('โควต้าเต็ม = จบคิวทันที ไม่ลองซ้ำ ตีกลับใบใน Jarvis · บัญชีถูกพัก = รอแบบเดิม', () => {
+// 8 ธ.ค. 2569 เจ้าของ: โควต้าเต็ม = รอคิว ไม่ตีกลับ (26 พ.ย. เคยตีกลับเพราะ Jarvis ขึ้นแค่ "กำลังทำ" — ตอนนี้จดเหตุ "รอคิว …" ให้ Jarvis โชว์)
+test('โควต้าเต็ม = รอคิวถึงเวลาโควต้านับใหม่ ไม่นับรอบลองใหม่ ไม่ตีกลับ · บัญชีถูกพัก = รอแบบเดิม', () => {
   const thrown = (result) => {
     try {
       requireSuccessfulScrapeTaskResult(result);
@@ -67,31 +67,36 @@ test('โควต้าเต็ม = จบคิวทันที ไม่�
     }
     return null;
   };
-  const quota = thrown({ status: 'error', runStatus: 'quota_full', error: 'โควต้าค้นหาวันนี้เต็มแล้ว ไม่ได้ค้น (provider daily cap reached for jobthai (1003/1000))' });
-  assert.equal(quota.final, true);
-  assert.equal(quota.waiting, undefined);
-  assert.equal(quota.retryAt, undefined);
-  assert.equal(scrapeFailNote(quota.message), 'โควต้าค้นหาวันนี้เต็มแล้ว ยังไม่ได้ค้น ให้สั่ง Scrap ใหม่พรุ่งนี้');
+  const until = '2026-12-09T00:05:00+07:00';
+  const quota = thrown({ status: 'error', runStatus: 'quota_wait', cooldownUntil: until, error: quotaWaitNote(new Date(until)) });
+  assert.equal(quota.waiting, true);
+  assert.equal(quota.final, undefined);
+  assert.equal(quota.retryAt.toISOString(), new Date(until).toISOString());
+  assert.equal(quota.message, 'รอคิว: โควต้าค้นหาวันนี้เต็มแล้ว จะค้นต่อเอง 9 ธ.ค. 00:05');
   const paused = thrown({ status: 'error', runStatus: 'cooldown', cooldownUntil: '2026-11-21T00:05:00+07:00', error: 'x' });
   assert.equal(paused.waiting, false);
   assert.equal(paused.final, undefined);
   const runner = fs.readFileSync(new URL('../workers/runner.js', import.meta.url), 'utf8');
-  assert.match(runner, /const attempts = final \? Math\.max\(maxAttempts/, 'final ข้ามรอบลองใหม่');
   assert.match(runner, /retryOrFail\(job, errMsg, retryAt, \{ waiting: !final && waiting, final \}\)/);
+  assert.match(runner, /if \(waiting && retryAt\) \{[\s\S]*?WAIT_JARVIS_SCRAPE_SQL/, 'รอคิวแล้วจดเหตุลงใบ Jarvis');
   const pipeline = fs.readFileSync(new URL('../src/pipeline.js', import.meta.url), 'utf8');
   assert.match(pipeline, /waitReason = 'daily_cap';/);
   const worker = fs.readFileSync(new URL('../src/tasks-worker.js', import.meta.url), 'utf8');
-  assert.match(worker, /r\.waitReason === 'daily_cap'\) \{[\s\S]*?finishTask\(t\.id, \{ status: 'error', phase: 'error'[\s\S]*?runStatus: 'quota_full'/);
+  assert.match(worker, /r\.waitReason === 'daily_cap'\) \{[\s\S]*?finishTask\(t\.id, \{ status: 'queued', phase: 'idle'[\s\S]*?runStatus: 'quota_wait'/);
+  assert.doesNotMatch(worker, /runStatus: 'quota_full'/);
 });
 
-// 26 พ.ย. 2569 เจ้าของ: "เต็มแล้วไม่ควรสั่งได้" — รับใบจาก Jarvis ตอนโควต้าเต็ม = ตีกลับทันที ไม่สร้างงานค้น
-test('รับใบ Scrap จาก Jarvis ตอนโควต้าเต็ม: ไม่เข้าคิว ตีกลับพร้อมเหตุ', () => {
+test('รับใบ Scrap จาก Jarvis ตอนโควต้าเต็ม: เข้าคิวรอ จดเหตุ "รอคิว" ลงใบ ไม่ตีกลับ', () => {
   const start = fs.readFileSync(new URL('../web/lib/jarvis-start.ts', import.meta.url), 'utf8');
   const repo = fs.readFileSync(new URL('../web/lib/repo.ts', import.meta.url), 'utf8');
-  assert.match(start, /const quota = await connectorQuotaToday\(id\);\s+if \(quota && quota\.remaining <= 0\) \{[\s\S]*?continue;/);
-  assert.match(start, /if \(quotaFull\) \{[\s\S]*?SET status = 'rejected'[\s\S]*?r\.status = 'pending'[\s\S]*?scrapeFailNote\('โควต้าค้นหาวันนี้เต็ม'\)/);
+  assert.match(start, /const quota = await connectorQuotaToday\(id\);\s+if \(quota && quota\.remaining <= 0\) \{\s+quotaFullId \?\?= id;/);
+  assert.match(start, /if \(waitQuota\) connectorId = quotaFullId;/, 'ทุกบัญชีเต็ม = ใช้บัญชีที่เต็มแล้วรอคิว');
+  assert.match(start, /if \(queued && waitQuota\) \{[\s\S]*?quotaWaitNote\(\)[\s\S]*?WAIT_JARVIS_SCRAPE_SQL/);
+  assert.doesNotMatch(start, /SET status = 'rejected'/, 'ไม่ตีกลับใบเพราะโควต้า');
   assert.ok(start.indexOf('connectorQuotaToday(id)') < start.indexOf('createScrapeTaskFromSoRecruit(requestNo'), 'เช็กโควต้าก่อนสร้างงาน');
   assert.match(repo, /export async function connectorQuotaToday[\s\S]*?dailyRemaining\(/, 'นิยามโควต้าเดียวกับตัวค้น');
+  assert.match(quotaWaitNote(new Date('2026-12-09T00:05:00+07:00')), /^รอคิว: /, 'Jarvis แยกใบรอคิวด้วยคำขึ้นต้นนี้');
+  // ใบที่ถูกตีกลับไปก่อนหน้ายังอ่านเหตุเดิมออก
   assert.equal(scrapeFailNote('โควต้าค้นหาวันนี้เต็ม'), 'โควต้าค้นหาวันนี้เต็มแล้ว ยังไม่ได้ค้น ให้สั่ง Scrap ใหม่พรุ่งนี้');
 });
 

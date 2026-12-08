@@ -44,7 +44,7 @@ import { resolveSearchIdentityFromDescription } from '../web/lib/scrape-intake.j
 import { filterZeroYieldExpansionTerms } from './core/scrape-failure-learning.js';
 import { isZeroYieldRound, zeroYieldNote } from './core/zero-yield.js';
 import { bankLimit, matchBankCandidates, webSearchTarget } from './core/candidate-bank.js';
-import { isNetworkError, networkRetryAt } from './core/scrape-task-result.js';
+import { isNetworkError, networkRetryAt, nextQuotaReset, quotaWaitNote } from './core/scrape-task-result.js';
 import { sendAlert } from './core/alert.js';
 import { hostname } from 'node:os';
 
@@ -353,13 +353,14 @@ export async function runTask(t, runtime) {
   });
 
   if (r.status === 'stopped') return finishStopped(t, r.runId);
-  // โควต้าค้นหาวันนี้เต็ม = จบงานนี้ทันทีและตีกลับใบใน Jarvis พร้อมบอกเหตุ ให้คนสั่งรู้และสั่งใหม่เอง
-  // 26 พ.ย. 2569 เจ้าของ: เก็บไว้ในคิวแล้ว Jarvis ขึ้นแค่ "กำลังทำ" คนสั่งไม่รู้ว่าต่อคิวอยู่ (แทนกติกา 20 พ.ย. ที่ให้รอคิววันถัดไป)
+  // โควต้าค้นหาวันนี้เต็ม = รอคิว ค้นต่อเองเมื่อโควต้านับใหม่ ไม่ตีกลับ (เจ้าของ 8 ธ.ค. 2569)
+  // 26 พ.ย. เคยเปลี่ยนเป็นตีกลับเพราะ Jarvis ขึ้นแค่ "กำลังทำ" คนสั่งไม่รู้ว่ารออยู่ → ตอนนี้ Jarvis โชว์เหตุ "รอคิว … จะค้นต่อเอง <วันเวลา>"
   if (r.status === 'cooldown' && r.waitReason === 'daily_cap') {
-    const error = `โควต้าค้นหาวันนี้เต็มแล้ว ไม่ได้ค้น (${r.error})`;
-    await finishTask(t.id, { status: 'error', phase: 'error', runId: r.runId, error });
-    console.log(`  ${t.name}: ${error}`);
-    return { status: 'error', runStatus: 'quota_full', error, runId: r.runId, taskId: t.id };
+    const retryAt = nextQuotaReset();
+    const error = quotaWaitNote(retryAt);
+    await finishTask(t.id, { status: 'queued', phase: 'idle', runId: r.runId, error });
+    console.log(`  ${t.name}: ${error} (${String(r.error ?? '').slice(0, 120)})`);
+    return { status: 'error', runStatus: 'quota_wait', cooldownUntil: retryAt.toISOString(), error, runId: r.runId, taskId: t.id };
   }
   // เครื่องเข้าเว็บหางานไม่ได้ = รอคิว ลองใหม่เอง ไม่ใช่ใบขอผิด (ดู isNetworkError)
   if (r.status === 'failed' && isNetworkError(r.error)) {

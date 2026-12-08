@@ -1,7 +1,8 @@
 import 'server-only';
 import { q } from './db';
 import { connectorQuotaToday, createScrapeTaskFromSoRecruit, enqueueScrapeForTask, getConnectorOption, listJarvisPostOrders, postJarvisOrder, skippedGroupsNote } from './repo';
-import { scrapeFailNote } from '../../src/core/jarvis-scrape-status.js';
+import { WAIT_JARVIS_SCRAPE_SQL } from '../../src/core/jarvis-scrape-status.js';
+import { quotaWaitNote } from '../../src/core/scrape-task-result.js';
 
 /**
  * เริ่มงานจากคำสั่ง Jarvis ทันที (ไม่ต้องมีคนกดในระบบนี้) — Jarvis เรียกหลังบันทึก job_posting_requests
@@ -62,35 +63,27 @@ async function startScraping(requestNo: string, requestedBy: string, snapshot: R
     .filter(Boolean);
   if (!chosen.length) return { ok: false, status: 422, error: 'ยังไม่ได้เลือกบัญชี Scrap (scrape_connector_ids)' };
   let connectorId: string | null = null;
+  // บัญชีที่พร้อมแต่โควต้าวันนี้เต็ม: ใช้เมื่อทุกบัญชีที่เลือกเต็มหมด → รับใบเข้าคิวรอโควต้านับใหม่ ไม่ตีกลับ (เจ้าของ 8 ธ.ค. 2569)
+  // 26 พ.ย. เคยตีกลับเพราะ Jarvis ขึ้นแค่ "กำลังทำ" คนสั่งไม่รู้ว่ารออยู่ → ตอนนี้จดเหตุ "รอคิว … จะค้นต่อเอง <วันเวลา>" ลงใบทันที
+  let quotaFullId: string | null = null;
   const blocked: string[] = [];
-  let quotaFull = false;
   for (const id of chosen) {
     const option = await getConnectorOption(id);
     if (!option?.available) {
       blocked.push(option?.block_reason || `บัญชี ${id} ไม่พร้อมใช้งาน`);
       continue;
     }
-    // โควต้าวันนี้เต็ม = ไม่รับใบเข้าคิว (26 พ.ย. 2569 เจ้าของ: เต็มแล้วไม่ควรสั่งได้ เก็บไว้ในคิวคนสั่งไม่รู้ว่ารออยู่)
     const quota = await connectorQuotaToday(id);
     if (quota && quota.remaining <= 0) {
-      quotaFull = true;
-      blocked.push(`${option.label} โควต้าค้นหาวันนี้เต็มแล้ว (${quota.used.toLocaleString('th-TH')}/${quota.cap.toLocaleString('th-TH')})`);
+      quotaFullId ??= id;
       continue;
     }
     connectorId = id;
     break;
   }
-  if (!connectorId) {
-    // โควต้าเต็มทุกบัญชีที่เลือก: ตีกลับใบใน Jarvis เลย ไม่ปล่อยค้าง "รอดำเนินการ" ให้คนสั่งรู้และสั่งใหม่พรุ่งนี้
-    if (quotaFull) {
-      await q(
-        `UPDATE "jarvis_rm".job_posting_requests r SET status = 'rejected', notes = $2, updated_at = now()
-          WHERE r.request_no = $1 AND r.status = 'pending' AND to_jsonb(r)->>'request_type' = 'scraping'`,
-        [requestNo, `ตีกลับ: ${scrapeFailNote('โควต้าค้นหาวันนี้เต็ม')}`],
-      );
-    }
-    return { ok: false, status: 422, error: blocked.join(' · ') };
-  }
+  const waitQuota = !connectorId && quotaFullId !== null;
+  if (waitQuota) connectorId = quotaFullId;
+  if (!connectorId) return { ok: false, status: 422, error: blocked.join(' · ') };
 
   try {
     const taskId = await createScrapeTaskFromSoRecruit(requestNo, connectorId, {});
@@ -98,6 +91,12 @@ async function startScraping(requestNo: string, requestedBy: string, snapshot: R
     const reason = queued
       ? null
       : (await q<{ last_error: string | null }>(`SELECT last_error FROM scrape_tasks WHERE id=$1`, [taskId]).catch(() => []))[0]?.last_error ?? null;
+    if (queued && waitQuota) {
+      const note = quotaWaitNote();
+      await q(`UPDATE scrape_tasks SET last_error = $2, updated_at = now() WHERE id = $1 AND status <> 'running'`, [taskId, note]);
+      await q(WAIT_JARVIS_SCRAPE_SQL, [taskId, note]).catch(() => []);
+      return { ok: true, type: 'scraping', request_no: requestNo, task_id: taskId, queued, message: note };
+    }
     return { ok: true, type: 'scraping', request_no: requestNo, task_id: taskId, queued, message: reason };
   } catch (error) {
     const message = (error as Error).message;
