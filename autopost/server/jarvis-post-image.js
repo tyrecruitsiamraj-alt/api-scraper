@@ -69,4 +69,19 @@ function isImageOnly(postMode) {
   return String(postMode || '') === 'image_only';
 }
 
-module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, allowedHosts };
+/**
+ * ข้อความที่ใช้หาลิงก์โพสต์ของงานนี้ในกลุ่มภายหลัง (Jarvis 8 ธ.ค. 2569 · ลองโพสต์จริงแล้วหาลิงก์ไม่เจอ)
+ * ต้องเทียบกับข้อความที่อยู่ในตัวโพสต์จริง:
+ * - "ข้อความสั้น + คอมเมนต์" ในโพสต์มีแค่ข้อความสั้น (jobs.post_text) แคปชันเต็มอยู่คอมเมนต์ → เทียบข้อความสั้น
+ * - "รูปอย่างเดียว" (jobs.caption ว่าง + มีรูป) ไม่มีข้อความให้เทียบ → imageOnly = true
+ *   ตัวหาลิงก์จะหยิบได้ก็ต่อเมื่อหน้าโพสต์ของบัญชีนี้ในกลุ่มนั้นเหลือโพสต์ที่ยังไม่มีแถวไหนใช้แค่โพสต์เดียว
+ * - แบบอื่น → แคปชันเต็มเหมือนเดิม
+ */
+function linkMatchHint(job) {
+  const caption = String(job?.caption || '').trim();
+  const postText = String(job?.post_text || '').trim();
+  const imageOnly = !caption && !postText && Boolean(String(job?.image_ref || '').trim());
+  return { caption: postText || caption, imageOnly };
+}
+
+module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, linkMatchHint, allowedHosts };

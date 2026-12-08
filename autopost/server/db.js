@@ -12,6 +12,7 @@ const {
 const contentStatus = require('./post-content-status');
 const { stopCodeForText, stopReasonLine } = require('./post-stop');
 const { NETWORK_ERROR_PG, NETWORK_BACKOFF_MINUTES } = require('./network-error');
+const { linkMatchHint } = require('./jarvis-post-image');
 /** โพสต์เก่าที่พ่วงไปเช็กแท็บ "เนื้อหาของคุณ" ต่อบัญชีต่อรอบเก็บคอมเมนต์ (0 = ปิด) */
 const STATUS_CHECK_PER_USER = Math.max(0, Math.min(20, Number(process.env.STATUS_CHECK_PER_USER ?? 5)));
 const { dailyCapCeiling, effectiveDailyCapFor, dailyStartOffsetMin, bangkokDay, needsWarmup, warmupStartOffsetMin } = require('./post-pacing');
@@ -1411,10 +1412,19 @@ async function getFindLinkHints(groupIds = [], jobIds = []) {
   const gids = [...new Set(groupIds.map((x) => String(x || '').trim()).filter(Boolean))];
   const jids = [...new Set(jobIds.map((x) => String(x || '').trim()).filter(Boolean))];
   const captions = {};
+  const imageOnly = {};
   const knownLinks = {};
   if (jids.length) {
-    const { rows } = await query(`SELECT id, caption FROM jobs WHERE id = ANY($1::varchar[])`, [jids]);
-    for (const r of rows) captions[String(r.id)] = String(r.caption || '');
+    // post_text ผ่าน to_jsonb — ฐานที่ยังไม่มีคอลัมน์ (เพิ่ม 8 ธ.ค. 2569) ไม่ล้ม
+    const { rows } = await query(
+      `SELECT id, caption, image_ref, to_jsonb(j)->>'post_text' AS post_text FROM jobs j WHERE id = ANY($1::varchar[])`,
+      [jids]
+    );
+    for (const r of rows) {
+      const hint = linkMatchHint(r);
+      captions[String(r.id)] = hint.caption;
+      if (hint.imageOnly) imageOnly[String(r.id)] = true;
+    }
   }
   if (gids.length) {
     const { rows } = await query(
@@ -1424,7 +1434,7 @@ async function getFindLinkHints(groupIds = [], jobIds = []) {
     );
     for (const r of rows) (knownLinks[String(r.group_id)] ||= []).push(String(r.post_link).trim());
   }
-  return { captions, knownLinks };
+  return { captions, imageOnly, knownLinks };
 }
 
 /**

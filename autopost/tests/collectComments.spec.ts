@@ -137,6 +137,8 @@ type CollectPlan = {
     known_links?: string[];
     /** ใบสั่งจาก Jarvis: ข้อความ + ลิงก์สมัครของงาน — โพสต์ที่มีลิงก์สมัครของงานอื่น = ลิงก์ผิด (17 พ.ย. 2569) */
     own_apply_text?: string;
+    /** ใบสั่ง "รูปอย่างเดียว" จาก Jarvis — ไม่มีข้อความให้เทียบตอนหาลิงก์ (8 ธ.ค. 2569) */
+    image_only?: boolean;
     job_id?: string;
     job_title?: string;
     owner?: string;
@@ -343,7 +345,8 @@ test('collectComments', async ({ page }) => {
           ...plan.posts.filter((p) => p.post_link && p.group_id === item.group_id).map((p) => p.post_link),
         ];
         const diag: Record<string, unknown> = {};
-        const found = await findMyPostLink(active, item.group_id, { jobTitle: item.job_title, caption: item.caption, knownLinks, diag, ownText: item.own_apply_text });
+        // รูปอย่างเดียว (8 ธ.ค. 2569) ไม่มีข้อความ/ชื่องานในโพสต์ — ไม่ส่งชื่องาน ให้หยิบได้เฉพาะเมื่อเหลือโพสต์เดียวที่ยังไม่มีแถวใช้
+        const found = await findMyPostLink(active, item.group_id, { jobTitle: item.image_only ? '' : item.job_title, caption: item.caption, knownLinks, diag, ownText: item.own_apply_text });
         if (!found) {
           // ไม่อยู่ในเผยแพร่แล้ว/รอดำเนินการ — ดูแท็บปฏิเสธแล้ว/ลบออกแล้วต่อ
           await checkContentStatus(item, ['declined', 'removed'], `[${idx}/${plan.posts.length}]`);

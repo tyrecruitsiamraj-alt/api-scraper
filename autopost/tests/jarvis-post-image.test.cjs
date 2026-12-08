@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor } = require('../server/jarvis-post-image');
+const { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, linkMatchHint } = require('../server/jarvis-post-image');
 
 // รูปแนบโพสต์จาก Jarvis (17 พ.ย. 2569) — รับเฉพาะลิงก์ https ของ Jarvis · ไม่มีรูป = ไม่โพสต์
 const ID = '3f6c1a52-8d4e-4b7a-9c21-5e0f7b9d2a10';
@@ -46,4 +46,17 @@ test('ข้อความสั้น + คอมเมนต์ (Jarvis 8 ธ
   assert.equal(shortTextFor('short_comment', '   '), null);
   assert.equal(shortTextFor('short_comment', undefined), null);
   assert.equal(shortTextFor('short_comment', 'ก'.repeat(200)).length, 130);
+});
+
+test('ข้อความที่ใช้หาลิงก์ = ข้อความในตัวโพสต์จริง (8 ธ.ค. 2569)', () => {
+  const short = 'รับสมัครพนักงานรับรถจอด รายได้ 18,200++ บาท/เดือน โทร 0900000000 (คุณทดสอบ)';
+  const full = 'รับสมัครพนักงานรับรถจอด\nรายได้ 18,200++ บาท/เดือน\nสมัครงานได้ที่ : https://jarvis.example/apply/p/abc';
+  // ข้อความสั้น + คอมเมนต์: ในโพสต์มีแค่ข้อความสั้น
+  assert.deepEqual(linkMatchHint({ caption: full, post_text: short, image_ref: OK }), { caption: short, imageOnly: false });
+  // รูปอย่างเดียว: ไม่มีข้อความ มีรูป
+  assert.deepEqual(linkMatchHint({ caption: '', post_text: null, image_ref: OK }), { caption: '', imageOnly: true });
+  // แบบเดิม: แคปชันเต็ม
+  assert.deepEqual(linkMatchHint({ caption: full, post_text: null, image_ref: null }), { caption: full, imageOnly: false });
+  // ไม่มีอะไรเลย ไม่นับว่ารูปอย่างเดียว
+  assert.deepEqual(linkMatchHint({ caption: '', post_text: '', image_ref: '' }), { caption: '', imageOnly: false });
 });

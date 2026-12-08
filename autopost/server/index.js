@@ -1846,6 +1846,8 @@ app.post('/api/worker/collect/claim', async (req, res) => {
         .catch(() => ({ captions: {}, knownLinks: {} }));
       for (const p of missing) {
         p.caption = hints.captions[p.job_id] || '';
+        // รูปอย่างเดียว: ไม่มีข้อความให้เทียบ (8 ธ.ค. 2569) — ตัวหาลิงก์ไม่ใช้ชื่องาน หยิบเฉพาะโพสต์เดียวที่เหลือ
+        p.image_only = Boolean(hints.imageOnly?.[p.job_id]);
         p.known_links = hints.knownLinks[p.group_id] || [];
       }
     }
