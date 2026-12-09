@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { withTextModel } from './ai-models.js';
+import { chatJson, modelLabel, withTextModel } from './ai-models.js';
 import { envString } from '../config.js';
 import { fetchGoogleTrendsSuggestions } from './google-trends-suggest.js';
 
@@ -315,33 +315,19 @@ async function callOllama({ base, system, tool, userMsg }) {
 
 /** Ollama (server บริษัท ฟรี) — บังคับ JSON ตาม schema ผ่าน `format` (เหมือน content-gen) */
 async function callOllamaModel({ base, model, system, tool, userMsg }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180_000);
-  try {
-    const res = await fetch(`${base.replace(/\/$/, '')}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        stream: false,
-        think: false, // qwen3.5 เป็น thinking model — ปิด reasoning ไม่ให้กิน token จนไม่เหลือออก JSON
-        options: { temperature: 0.4, num_predict: 2048 },
-        format: tool.input_schema,
-        messages: [
-          { role: 'system', content: system + '\nตอบเป็นภาษาไทย และตอบเป็น JSON ตามโครงสร้างที่กำหนดเท่านั้น ห้ามอธิบายนำ' },
-          { role: 'user', content: userMsg },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`ollama HTTP ${res.status}`);
-    const json = await res.json();
-    const out = parseJsonLoose(json?.message?.content ?? '');
-    if (!out) throw new Error(`ollama ตอบไม่ใช่ JSON (done_reason=${json?.done_reason ?? '?'})`);
-    return { out, modelUsed: `ollama:${model}` };
-  } finally {
-    clearTimeout(timer);
-  }
+  // เครื่องบริษัท หรือ DeepSeek (ชื่อขึ้นต้น deepseek:) — chatJson เลือกทางให้
+  const { content, doneReason } = await chatJson({
+    base,
+    model,
+    system: system + '\nตอบเป็นภาษาไทย และตอบเป็น JSON ตามโครงสร้างที่กำหนดเท่านั้น ห้ามอธิบายนำ',
+    user: userMsg,
+    schema: tool.input_schema,
+    options: { temperature: 0.4, num_predict: 2048 },
+    timeoutMs: 180_000,
+  });
+  const out = parseJsonLoose(content);
+  if (!out) throw new Error(`${model} ตอบไม่ใช่ JSON (done_reason=${doneReason ?? '?'})`);
+  return { out, modelUsed: modelLabel(model) };
 }
 
 /** เรียกโมเดลตาม provider ที่เลือก — คืน {out, modelUsed} หรือ null (ปิด/ล้มเหลว) */

@@ -10,6 +10,7 @@ const ITEMS = [
   { href: '/settings/quota', label: 'โควต้าการใช้งาน', detail: 'จำนวนค้นหาต่อเว็บไซต์ และจำนวนโพสต์ต่อบัญชี Facebook' },
   { href: '/settings/trends', label: 'กระแสที่น่าสนใจ', detail: 'หัวข้อหรือมุกที่อยากให้ประกาศนำไปใช้' },
   { href: '/settings/resume-templates', label: 'แบบฟอร์มเรซูเม่', detail: 'หน้าตา PDF เรซูเม่ โลโก้ ลายน้ำ ฟอนต์ สี' },
+  { href: '/settings/ai', label: 'AI', detail: 'กุญแจ DeepSeek ใช้แทนเซิร์ฟเวอร์ AI บริษัทเมื่อไม่ตอบ' },
 ];
 
 export function SettingsNav() {

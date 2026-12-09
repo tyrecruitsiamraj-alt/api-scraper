@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isCloudModel, orderOcrModels, orderTextModels } from '../src/core/ai-models.js';
+import { isCloudModel, orderOcrModels, orderTextModels, setDeepseekKeyLoader } from '../src/core/ai-models.js';
+
+// ห้ามต่อฐาน: เทสต์ชุดเดิมไม่มีกุญแจ DeepSeek
+setDeepseekKeyLoader(async () => null);
 
 // รายชื่อโมเดลบนเซิร์ฟเวอร์จริง ณ 30 ต.ค. 2569
 const SERVER_NOW = ['deepseek-v4.1-flash:cloud', 'muse-spark-open:cloud', 'beam:cloud', 'glm-5.3:cloud'];
@@ -70,4 +73,153 @@ test('แปลงเนื้องาน: ล้มแบบช้า/ตอ�
     globalThis.fetch = realFetch;
     delete process.env.OLLAMA_HOST;
   }
+});
+
+// ---- DeepSeek สำรองเมื่อเครื่องบริษัทค้าง (เจ้าของสั่ง 9 ธ.ค. 2569 · วันนั้นเซิร์ฟเวอร์ AI ไม่ตอบเกิน 3 นาที) ----
+// กุญแจปลอม ห้ามใช้กุญแจจริง · ห้ามต่อฐาน (ใส่ตัวอ่านกุญแจเอง)
+const FAKE_KEY = 'sk-test-0000000000000000';
+
+function timeoutError() {
+  const e = new Error('The operation was aborted due to timeout');
+  e.name = 'TimeoutError';
+  return e;
+}
+
+/** เซิร์ฟเวอร์ปลอม: รายชื่อโมเดลบริษัท · คำสั้นของเครื่องบริษัท (ตอบ/ค้าง) · รายชื่อโมเดล DeepSeek */
+function fakeFetch({ local = ['qwen3.5:9b'], localChat = 'ok', deepseekIds = ['deepseek-chat', 'deepseek-reasoner'], calls = [] } = {}) {
+  return async (url, init = {}) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    if (u.endsWith('/api/tags')) return { ok: true, json: async () => ({ models: local.map((name) => ({ name })) }) };
+    if (u.endsWith('/api/chat')) {
+      if (localChat === 'timeout') throw timeoutError();
+      return { ok: true, json: async () => ({ message: { content: '{}' }, done_reason: 'stop' }) };
+    }
+    if (u === 'https://api.deepseek.com/models') return { ok: true, json: async () => ({ data: deepseekIds.map((id) => ({ id })) }) };
+    if (u === 'https://api.deepseek.com/chat/completions') {
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }] }) };
+    }
+    throw new Error(`unexpected ${u}`);
+  };
+}
+
+async function withFake(tag, opts, fn) {
+  const mod = await import(`../src/core/ai-models.js?${tag}`);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = fakeFetch(opts);
+  process.env.OLLAMA_HOST = `http://${tag}.test`;
+  mod.setDeepseekKeyLoader(async () => (opts.key === undefined ? FAKE_KEY : opts.key));
+  try {
+    await fn(mod);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.OLLAMA_HOST;
+  }
+}
+
+test('DeepSeek: เลือกตัวที่ตั้งไว้ → deepseek-chat → ตัวที่ไม่ใช่ reasoner', async () => {
+  const { pickDeepseekModel } = await import('../src/core/ai-models.js');
+  assert.equal(pickDeepseekModel(['deepseek-chat', 'deepseek-v5'], 'deepseek-v5'), 'deepseek-v5');
+  assert.equal(pickDeepseekModel(['deepseek-reasoner', 'deepseek-chat'], 'ไม่มีตัวนี้'), 'deepseek-chat');
+  assert.equal(pickDeepseekModel(['deepseek-reasoner', 'deepseek-v5-flash']), 'deepseek-v5-flash');
+  assert.equal(pickDeepseekModel([]), null);
+});
+
+test('เครื่องบริษัทไม่ตอบใน 30 วิ → ใช้ DeepSeek เลย ไม่รอเครื่องบริษัท', async () => {
+  await withFake('ds-down', { localChat: 'timeout' }, async ({ withTextModel }) => {
+    const tried = [];
+    const out = await withTextModel(async (model) => { tried.push(model); return model; });
+    assert.equal(out, 'deepseek:deepseek-chat');
+    assert.deepEqual(tried, ['deepseek:deepseek-chat']);
+  });
+});
+
+test('เครื่องบริษัทตอบได้ → ใช้เครื่องบริษัท ไม่เสียเงิน DeepSeek', async () => {
+  await withFake('ds-up', {}, async ({ withTextModel }) => {
+    const tried = [];
+    await withTextModel(async (model) => { tried.push(model); return model; });
+    assert.deepEqual(tried, ['qwen3.5:9b']);
+  });
+});
+
+test('เครื่องบริษัทตอบคำสั้นได้แต่ค้างตอนทำงานจริง → ข้ามโมเดลบริษัทตัวที่เหลือ ไป DeepSeek · รอบถัดไป DeepSeek ก่อน', async () => {
+  await withFake('ds-stuck', { local: ['qwen3.5:9b', 'llama3:8b'] }, async ({ withTextModel }) => {
+    const tried = [];
+    const out = await withTextModel(async (model) => {
+      tried.push(model);
+      if (!model.startsWith('deepseek:')) throw timeoutError();
+      return model;
+    });
+    assert.equal(out, 'deepseek:deepseek-chat');
+    assert.deepEqual(tried, ['qwen3.5:9b', 'deepseek:deepseek-chat']);
+    const again = [];
+    await withTextModel(async (model) => { again.push(model); return model; });
+    assert.deepEqual(again, ['deepseek:deepseek-chat']);
+  });
+});
+
+test('ยังไม่วางกุญแจ → เหมือนเดิม ไม่ลองคำสั้น ไม่เรียก DeepSeek', async () => {
+  const calls = [];
+  await withFake('ds-nokey', { key: null, calls }, async ({ withTextModel }) => {
+    const tried = [];
+    await withTextModel(async (model) => { tried.push(model); return model; });
+    assert.deepEqual(tried, ['qwen3.5:9b']);
+  });
+  assert.equal(calls.some((c) => c.url.includes('deepseek') || c.url.endsWith('/api/chat')), false);
+});
+
+test('อ่านเรซูเม่ (localOnly): ไม่ส่ง cloud ของ Ollama แต่ส่ง DeepSeek ได้', async () => {
+  await withFake('ds-resume', { local: ['glm-5.3:cloud', 'qwen3.5:9b'], localChat: 'timeout' }, async ({ withTextModel }) => {
+    const tried = [];
+    await assert.rejects(withTextModel(async (model) => { tried.push(model); throw new Error('ตอบผิดรูป'); }, { localOnly: true }));
+    assert.deepEqual(tried, ['deepseek:deepseek-chat']);
+  });
+});
+
+test('DeepSeek ตอบ 402 (เงินหมด) → ข้าม 30 นาที กลับไปใช้เครื่องบริษัท', async () => {
+  await withFake('ds-402', { localChat: 'timeout' }, async ({ withTextModel }) => {
+    const tried = [];
+    await assert.rejects(withTextModel(async (model) => {
+      tried.push(model);
+      if (model.startsWith('deepseek:')) throw new Error('deepseek HTTP 402');
+      return model;
+    }));
+    assert.deepEqual(tried, ['deepseek:deepseek-chat']);
+    const again = [];
+    await withTextModel(async (model) => { again.push(model); return model; });
+    assert.deepEqual(again, ['qwen3.5:9b']);
+  });
+});
+
+test('chatJson ส่งหา DeepSeek: กุญแจในหัว · บังคับ JSON · ชื่อโมเดลไม่มีคำนำหน้า · โครงสร้างอยู่ในคำสั่ง', async () => {
+  const calls = [];
+  await withFake('ds-chat', { calls }, async ({ chatJson }) => {
+    const schema = { type: 'object', properties: { title: { type: 'string' } } };
+    const out = await chatJson({ model: 'deepseek:deepseek-chat', system: 'คุณคือผู้ช่วย', user: 'สวัสดี', schema, options: { temperature: 0.4, num_predict: 2048, num_ctx: 16384 } });
+    assert.deepEqual(out, { content: '{"ok":true}', doneReason: 'stop' });
+    const req = calls.find((c) => c.url.endsWith('/chat/completions'));
+    assert.equal(req.init.headers.Authorization, `Bearer ${FAKE_KEY}`);
+    const body = JSON.parse(req.init.body);
+    assert.equal(body.model, 'deepseek-chat');
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    assert.equal(body.max_tokens, 2048);
+    assert.equal(body.temperature, 0.4);
+    assert.equal('num_ctx' in body, false);
+    assert.match(body.messages[0].content, /"title"/);
+    assert.equal(body.messages[1].content, 'สวัสดี');
+  });
+});
+
+test('สถานะบนหน้าเว็บ: เครื่องบริษัทค้าง + มีกุญแจ = แปลงเนื้องานใช้ DeepSeek', async () => {
+  await withFake('ds-status', { localChat: 'timeout' }, async ({ aiStatus }) => {
+    const s = await aiStatus();
+    assert.equal(s.text_model, 'deepseek:deepseek-chat');
+    assert.equal(s.local_ok, false);
+    assert.equal(s.deepseek, 'ok');
+  });
+  await withFake('ds-status-nokey', { key: null }, async ({ aiStatus }) => {
+    const s = await aiStatus();
+    assert.equal(s.text_model, 'qwen3.5:9b');
+    assert.equal(s.deepseek, 'no_key');
+  });
 });

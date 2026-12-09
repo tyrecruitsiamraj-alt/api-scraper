@@ -12,9 +12,14 @@ function AiStatus({ ai }: { ai: NonNullable<MachineStatusRow['ai']> }) {
     : ai.pdf_tool
       ? 'ใช้ได้'
       : 'อ่านได้แค่รูป เครื่องไม่มีตัวแปลง PDF';
+  const text = !ai.text_model
+    ? 'ใช้ไม่ได้ ค้นด้วยชื่อตำแหน่งในใบขอแทน'
+    : ai.text_model.startsWith('deepseek:')
+      ? `ใช้ DeepSeek แทน เซิร์ฟเวอร์ AI บริษัทไม่ตอบ (${ai.text_model.slice('deepseek:'.length)})`
+      : `ใช้ได้ (${ai.text_model})`;
   return (
     <span className="text-muted-foreground">
-      แปลงเนื้องาน {ai.text_model ? `ใช้ได้ (${ai.text_model})` : 'ใช้ไม่ได้ ค้นด้วยชื่อตำแหน่งในใบขอแทน'} · อ่านไฟล์แนบ {ocr}
+      แปลงเนื้องาน {text} · อ่านไฟล์แนบ {ocr}
     </span>
   );
 }

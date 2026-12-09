@@ -5389,7 +5389,17 @@ export type MachineStatusRow = {
   queued: number;
   concurrency: number | null;
   /** เครื่อง Scrap: AI ที่ใช้ได้ตอนนี้ (null = เครื่องรุ่นเก่ายังไม่ส่งข้อมูลนี้) */
-  ai: { text_model: string | null; ocr_model: string | null; pdf_tool: boolean } | null;
+  ai: {
+    text_model: string | null;
+    ocr_model: string | null;
+    pdf_tool: boolean;
+    /** เซิร์ฟเวอร์ AI บริษัทตอบใน 30 วิ (null = ยังไม่ได้ลอง/เครื่องรุ่นเก่า) */
+    local_ok: boolean | null;
+    /** DeepSeek สำรอง: no_key | ok | error (null = เครื่องรุ่นเก่า) */
+    deepseek: 'no_key' | 'ok' | 'error' | null;
+    deepseek_model: string | null;
+    deepseek_error: string | null;
+  } | null;
 };
 
 function machineAi(raw: unknown): MachineStatusRow['ai'] {
@@ -5399,6 +5409,10 @@ function machineAi(raw: unknown): MachineStatusRow['ai'] {
     text_model: typeof ai.text_model === 'string' ? ai.text_model : null,
     ocr_model: typeof ai.ocr_model === 'string' ? ai.ocr_model : null,
     pdf_tool: ai.pdf_tool === true,
+    local_ok: typeof ai.local_ok === 'boolean' ? ai.local_ok : null,
+    deepseek: ai.deepseek === 'no_key' || ai.deepseek === 'ok' || ai.deepseek === 'error' ? ai.deepseek : null,
+    deepseek_model: typeof ai.deepseek_model === 'string' ? ai.deepseek_model : null,
+    deepseek_error: typeof ai.deepseek_error === 'string' ? ai.deepseek_error : null,
   };
 }
 

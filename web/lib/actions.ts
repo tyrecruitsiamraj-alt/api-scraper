@@ -11,6 +11,7 @@ import { MAX_GROUPS_PER_ADD, parseGroupLinks } from '../../src/core/group-links.
 import { dailyCapCeiling } from '../../autopost/server/post-pacing.js';
 import { dismissCommentLead, requestAiCall, saveJarvisLeadsKey, saveManualReply, saveReplyTemplate } from './comment-leads';
 import type { ReplyKind } from './comment-leads';
+import { checkDeepseekKey, deleteDeepseekKey, saveDeepseekKey } from './ai-settings';
 import { replyTemplateProblem } from '../../autopost/server/comment-reply-templates.js';
 import { q } from './db';
 import { clearAccountVerification } from './post-tasks';
@@ -267,6 +268,36 @@ export async function saveJarvisLeadsKeyAction(formData: FormData) {
   }
   revalidatePath('/autopost/leads');
   redirect(`/autopost/leads?notice=${encodeURIComponent(notice)}`);
+}
+
+/** วางกุญแจ DeepSeek: ลองกับ DeepSeek ก่อน ใช้ได้ค่อยเก็บ (เข้ารหัส) · เครื่อง Scrap อ่านกุญแจใหม่ภายใน 1 นาที */
+export async function saveDeepseekKeyAction(formData: FormData) {
+  const session = await getServerSession(authOptions);
+  if (!session) throw new Error('unauthorized');
+  const key = String(formData.get('key') ?? '').trim();
+  let notice: string;
+  if (key.length < 16 || /\s/.test(key)) {
+    notice = 'กุญแจไม่ถูกต้อง คัดลอกจาก DeepSeek มาวางทั้งก้อน';
+  } else {
+    const problem = await checkDeepseekKey(key);
+    if (problem) {
+      notice = `ยังไม่ได้บันทึก: ${problem}`;
+    } else {
+      await saveDeepseekKey(key, session.user?.email ?? session.user?.name ?? null);
+      notice = 'บันทึกกุญแจแล้ว ถ้าเซิร์ฟเวอร์ AI บริษัทไม่ตอบใน 30 วินาที เครื่อง Scrap จะใช้ DeepSeek แทน';
+    }
+  }
+  revalidatePath('/settings/ai');
+  redirect(`/settings/ai?notice=${encodeURIComponent(notice)}`);
+}
+
+/** เอากุญแจ DeepSeek ออก: กลับไปใช้เซิร์ฟเวอร์ AI บริษัทอย่างเดียว */
+export async function deleteDeepseekKeyAction() {
+  const session = await getServerSession(authOptions);
+  if (!session) throw new Error('unauthorized');
+  await deleteDeepseekKey();
+  revalidatePath('/settings/ai');
+  redirect(`/settings/ai?notice=${encodeURIComponent('เอากุญแจออกแล้ว เครื่อง Scrap ใช้เซิร์ฟเวอร์ AI บริษัทอย่างเดียว')}`);
 }
 
 export async function postAssignmentNowAction(formData: FormData) {

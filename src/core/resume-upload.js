@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { envInt } from '../config.js';
-import { ollamaBase, withTextModel } from './ai-models.js';
+import { chatJson, deepseekModel, ollamaBase, withTextModel } from './ai-models.js';
 import { extractAttachment, OCR_LOOP_STATUS } from './ollama.js';
 import { applyThaiNameSplit } from './thai-name.js';
 import { ResumeReadError, MIN_TEXT_CHARS, docxText } from './resume-files.js';
@@ -119,45 +119,33 @@ function parseJsonLoose(raw) {
   }
 }
 
-/** ข้อความเรซูเม่ → ช่องข้อมูล ด้วยโมเดลในบริษัท */
+/**
+ * ข้อความเรซูเม่ → ช่องข้อมูล · เครื่องบริษัทก่อน ไม่ตอบใน 30 วิ = DeepSeek
+ * (ไม่ส่ง cloud ของ Ollama · DeepSeek รับเรซูเม่ได้ตามที่เจ้าของตัดสิน 9 ธ.ค. 2569)
+ */
 export async function structureResume(text) {
   const base = ollamaBase();
-  if (!base) throw new ResumeReadError('เครื่องที่อ่านไฟล์ยังไม่ได้ตั้งเซิร์ฟเวอร์ AI ของบริษัท');
+  if (!base && !(await deepseekModel())) throw new ResumeReadError('เครื่องที่อ่านไฟล์ยังไม่ได้ตั้งเซิร์ฟเวอร์ AI ของบริษัท และยังไม่ได้วางกุญแจ DeepSeek');
   const body = String(text).slice(0, 12000);
   try {
     return await withTextModel(async (model) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 240_000);
-      try {
-        const res = await fetch(`${base}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model,
-            stream: false,
-            think: false,
-            format: RESUME_SCHEMA,
-            // ค่าเริ่มของเซิร์ฟเวอร์ 4096 ไม่พอ: เราส่งเรซูเม่ได้ถึง 12,000 ตัวอักษร + คำสั่ง + คำตอบ เรซูเม่ยาวถูกตัดท้ายก่อนถึง AI
-            options: { temperature: 0, num_predict: 4096, num_ctx: envInt('RESUME_NUM_CTX', 16384) },
-            messages: [
-              { role: 'system', content: SYSTEM },
-              { role: 'user', content: `เรซูเม่:\n${body}` },
-            ],
-          }),
-        });
-        if (!res.ok) throw new Error(`ollama HTTP ${res.status}`);
-        const json = await res.json();
-        const out = parseJsonLoose(json?.message?.content ?? '');
-        if (!out || typeof out !== 'object') throw new Error('AI ตอบไม่ใช่ JSON');
-        return { parsed: normalizeParsed(out, text), model };
-      } finally {
-        clearTimeout(timer);
-      }
+      const { content } = await chatJson({
+        base,
+        model,
+        system: SYSTEM,
+        user: `เรซูเม่:\n${body}`,
+        schema: RESUME_SCHEMA,
+        // ค่าเริ่มของเซิร์ฟเวอร์ 4096 ไม่พอ: เราส่งเรซูเม่ได้ถึง 12,000 ตัวอักษร + คำสั่ง + คำตอบ เรซูเม่ยาวถูกตัดท้ายก่อนถึง AI
+        options: { temperature: 0, num_predict: 4096, num_ctx: envInt('RESUME_NUM_CTX', 16384) },
+        timeoutMs: 240_000,
+      });
+      const out = parseJsonLoose(content);
+      if (!out || typeof out !== 'object') throw new Error('AI ตอบไม่ใช่ JSON');
+      return { parsed: normalizeParsed(out, text), model };
     }, { localOnly: true });
   } catch (e) {
     if (e instanceof ResumeReadError) throw e;
-    throw new ResumeReadError(`AI ของบริษัทอ่านเรซูเม่ไม่สำเร็จ (${String(e.message).slice(0, 120)})`);
+    throw new ResumeReadError(`AI อ่านเรซูเม่ไม่สำเร็จ (${String(e.message).slice(0, 120)})`);
   }
 }
 

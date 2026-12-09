@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { withTextModel } from './ai-models.js';
+import { chatJson, modelLabel, withTextModel } from './ai-models.js';
 import { envString } from '../config.js';
 import { buildVisualBrief, composeVisualPrompt } from './visual-brief.js';
 import { extractCampaignFacts, normalizedGenderRequirement } from './campaign-facts.js';
@@ -509,41 +509,27 @@ export async function callOllama({ base, userMsg, system = SYSTEM, tool = TOOL }
 }
 
 async function callOllamaModel({ base, model, userMsg, system, tool }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180_000); // โมเดลใหญ่/โหลดครั้งแรกช้าได้
-  try {
-    const res = await fetch(`${base.replace(/\/$/, '')}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        stream: false,
-        think: false, // qwen3.5 เป็น thinking model — ปิดกัน reasoning กิน token จน JSON ไม่ครบ
-        options: { temperature: 0.7, num_predict: 3072 },
-        format: tool.input_schema, // Ollama บังคับ output เป็น JSON ตาม schema เดียวกับ tool ของ Claude
-        messages: [
-          { role: 'system', content: system + '\nตอบเป็นภาษาไทย และตอบเป็น JSON ตามโครงสร้างที่กำหนดเท่านั้น ห้ามอธิบายนำ' },
-          { role: 'user', content: userMsg },
-        ],
-      }),
-    });
-    if (!res.ok) throw new Error(`ollama HTTP ${res.status}`);
-    const json = await res.json();
-    const raw = String(json?.message?.content ?? '').trim();
-    // parse ทน — เผื่อ code fence/ข้อความนำ/reasoning หลุดมา
-    let out = null;
-    try { out = JSON.parse(raw); } catch {
-      const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```(?:json)?/gi, '').trim();
-      try { out = JSON.parse(cleaned); } catch {
-        const i = cleaned.indexOf('{');
-        const j = cleaned.lastIndexOf('}');
-        if (i >= 0 && j > i) { try { out = JSON.parse(cleaned.slice(i, j + 1)); } catch { /* ยอมแพ้ */ } }
-      }
+  // เครื่องบริษัท หรือ DeepSeek (ชื่อขึ้นต้น deepseek:) — chatJson เลือกทางให้ · บังคับ JSON ตาม schema เดียวกับ tool ของ Claude
+  const { content, doneReason } = await chatJson({
+    base,
+    model,
+    system: system + '\nตอบเป็นภาษาไทย และตอบเป็น JSON ตามโครงสร้างที่กำหนดเท่านั้น ห้ามอธิบายนำ',
+    user: userMsg,
+    schema: tool.input_schema,
+    options: { temperature: 0.7, num_predict: 3072 },
+    timeoutMs: 180_000, // โมเดลใหญ่/โหลดครั้งแรกช้าได้
+  });
+  const raw = content.trim();
+  // parse ทน — เผื่อ code fence/ข้อความนำ/reasoning หลุดมา
+  let out = null;
+  try { out = JSON.parse(raw); } catch {
+    const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```(?:json)?/gi, '').trim();
+    try { out = JSON.parse(cleaned); } catch {
+      const i = cleaned.indexOf('{');
+      const j = cleaned.lastIndexOf('}');
+      if (i >= 0 && j > i) { try { out = JSON.parse(cleaned.slice(i, j + 1)); } catch { /* ยอมแพ้ */ } }
     }
-    if (!out) throw new Error(`ollama ตอบไม่ใช่ JSON ที่ parse ได้ (done_reason=${json?.done_reason ?? '?'})`);
-    return { out, modelUsed: `ollama:${model}` };
-  } finally {
-    clearTimeout(timer);
   }
+  if (!out) throw new Error(`${model} ตอบไม่ใช่ JSON ที่ parse ได้ (done_reason=${doneReason ?? '?'})`);
+  return { out, modelUsed: modelLabel(model) };
 }
