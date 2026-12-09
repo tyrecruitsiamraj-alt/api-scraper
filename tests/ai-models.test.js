@@ -86,7 +86,10 @@ function timeoutError() {
 }
 
 /** เซิร์ฟเวอร์ปลอม: รายชื่อโมเดลบริษัท · คำสั้นของเครื่องบริษัท (ตอบ/ค้าง) · รายชื่อโมเดล DeepSeek */
-function fakeFetch({ local = ['qwen3.5:9b'], localChat = 'ok', deepseekIds = ['deepseek-chat', 'deepseek-reasoner'], calls = [] } = {}) {
+// รายชื่อแบบ OpenRouter (ทุกค่ายปนกัน)
+const ROUTER_IDS = ['openai/gpt-5-mini', 'deepseek/deepseek-r1', 'deepseek/deepseek-chat:free', 'deepseek/deepseek-chat', 'deepseek/deepseek-r1-distill-llama-70b'];
+
+function fakeFetch({ local = ['qwen3.5:9b'], localChat = 'ok', deepseekIds = ['deepseek-chat', 'deepseek-reasoner'], routerIds = ROUTER_IDS, routerKeyOk = true, calls = [] } = {}) {
   return async (url, init = {}) => {
     const u = String(url);
     calls.push({ url: u, init });
@@ -96,9 +99,11 @@ function fakeFetch({ local = ['qwen3.5:9b'], localChat = 'ok', deepseekIds = ['d
       return { ok: true, json: async () => ({ message: { content: '{}' }, done_reason: 'stop' }) };
     }
     if (u === 'https://api.deepseek.com/models') return { ok: true, json: async () => ({ data: deepseekIds.map((id) => ({ id })) }) };
-    if (u === 'https://api.deepseek.com/chat/completions') {
+    if (u === 'https://api.deepseek.com/chat/completions' || u === 'https://openrouter.ai/api/v1/chat/completions') {
       return { ok: true, json: async () => ({ choices: [{ message: { content: '{"ok":true}' }, finish_reason: 'stop' }] }) };
     }
+    if (u === 'https://openrouter.ai/api/v1/key') return { ok: routerKeyOk, status: routerKeyOk ? 200 : 401, json: async () => ({}) };
+    if (u === 'https://openrouter.ai/api/v1/models') return { ok: true, json: async () => ({ data: routerIds.map((id) => ({ id })) }) };
     throw new Error(`unexpected ${u}`);
   };
 }
@@ -222,4 +227,49 @@ test('สถานะบนหน้าเว็บ: เครื่องบร
     assert.equal(s.text_model, 'qwen3.5:9b');
     assert.equal(s.deepseek, 'no_key');
   });
+});
+
+// ---- กุญแจ OpenRouter (เจ้าของมีกุญแจ OpenRouter 9 ธ.ค. 2569 · รอบแรกส่งไป DeepSeek ตรงได้ "ไม่รับกุญแจนี้") ----
+const ROUTER_KEY = 'sk-or-v1-test-000000000000';
+
+test('OpenRouter: เลือกเฉพาะ deepseek/… ไม่เอาตัวฟรี ตัวคิดนาน หรือตัวย่อส่วน', async () => {
+  const { pickDeepseekModel } = await import('../src/core/ai-models.js');
+  assert.equal(pickDeepseekModel(ROUTER_IDS), 'deepseek/deepseek-chat');
+  assert.equal(pickDeepseekModel(['deepseek/deepseek-r1', 'deepseek/deepseek-v4', 'openai/gpt-5']), 'deepseek/deepseek-v4');
+  assert.equal(pickDeepseekModel(['openai/gpt-5', 'deepseek/deepseek-chat:free']), null);
+});
+
+test('กุญแจ OpenRouter: ลองกุญแจที่ /key แล้วเรียก DeepSeek ผ่าน OpenRouter', async () => {
+  const calls = [];
+  await withFake('or-ok', { key: ROUTER_KEY, localChat: 'timeout', calls }, async ({ withTextModel, chatJson }) => {
+    const model = await withTextModel(async (m) => m);
+    assert.equal(model, 'deepseek:deepseek/deepseek-chat');
+    await chatJson({ model, system: 'ผู้ช่วย', user: 'สวัสดี', options: { num_predict: 100 } });
+  });
+  assert.ok(calls.some((c) => c.url === 'https://openrouter.ai/api/v1/key'));
+  const chat = calls.find((c) => c.url === 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(chat.init.headers.Authorization, `Bearer ${ROUTER_KEY}`);
+  assert.equal(JSON.parse(chat.init.body).model, 'deepseek/deepseek-chat');
+  assert.equal(calls.some((c) => c.url.startsWith('https://api.deepseek.com')), false);
+});
+
+test('กุญแจ OpenRouter ผิด → ไม่ใช้ แจ้งเหตุบนหน้าเว็บ · งานกลับไปเครื่องบริษัท', async () => {
+  await withFake('or-bad', { key: ROUTER_KEY, routerKeyOk: false }, async ({ aiStatus, withTextModel }) => {
+    const s = await aiStatus();
+    assert.equal(s.deepseek, 'error');
+    assert.match(s.deepseek_error, /OpenRouter ไม่รับกุญแจ \(HTTP 401\)/);
+    const tried = [];
+    await withTextModel(async (m) => { tried.push(m); return m; });
+    assert.deepEqual(tried, ['qwen3.5:9b']);
+  });
+});
+
+test('หน้าตากุญแจบอกที่ส่ง: sk-or- = OpenRouter · อื่น ๆ = DeepSeek', async () => {
+  const { aiApiBase, keyCheckUrl, keyProviderName } = await import('../src/core/deepseek-config.js');
+  assert.equal(aiApiBase(ROUTER_KEY), 'https://openrouter.ai/api/v1');
+  assert.equal(keyCheckUrl(ROUTER_KEY), 'https://openrouter.ai/api/v1/key');
+  assert.equal(keyProviderName(` ${ROUTER_KEY} `), 'OpenRouter');
+  assert.equal(aiApiBase(FAKE_KEY), 'https://api.deepseek.com');
+  assert.equal(keyCheckUrl(FAKE_KEY), 'https://api.deepseek.com/models');
+  assert.equal(keyProviderName(FAKE_KEY), 'DeepSeek');
 });

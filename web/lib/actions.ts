@@ -277,7 +277,7 @@ export async function saveDeepseekKeyAction(formData: FormData) {
   const key = String(formData.get('key') ?? '').trim();
   let notice: string;
   if (key.length < 16 || /\s/.test(key)) {
-    notice = 'กุญแจไม่ถูกต้อง คัดลอกจาก DeepSeek มาวางทั้งก้อน';
+    notice = 'กุญแจไม่ถูกต้อง คัดลอกมาวางทั้งก้อน';
   } else {
     const problem = await checkDeepseekKey(key);
     if (problem) {

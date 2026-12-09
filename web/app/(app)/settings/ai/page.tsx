@@ -67,10 +67,10 @@ export default async function AiSettingsPage(props: { searchParams?: Promise<{ n
         <CardContent className="flex flex-col gap-4">
           <form action={saveDeepseekKeyAction} className="flex flex-col gap-2">
             <Field>
-              <FieldLabel htmlFor="deepseek-key">{key.configured ? 'เปลี่ยนกุญแจ' : 'กุญแจ DeepSeek'}</FieldLabel>
+              <FieldLabel htmlFor="deepseek-key">{key.configured ? 'เปลี่ยนกุญแจ' : 'กุญแจ DeepSeek หรือ OpenRouter'}</FieldLabel>
               <Input id="deepseek-key" name="key" type="password" autoComplete="off" required />
               <FieldDescription>
-                สร้างที่ platform.deepseek.com › API keys แล้วคัดลอกมาวาง ระบบลองกุญแจกับ DeepSeek ก่อนบันทึก
+                ใช้กุญแจจาก platform.deepseek.com หรือ openrouter.ai ก็ได้ ระบบลองกุญแจก่อนบันทึก
                 {key.updatedAt ? ` · ตั้งล่าสุด ${thaiTime(key.updatedAt)}${key.updatedBy ? ` โดย ${key.updatedBy}` : ''}` : ''}
               </FieldDescription>
             </Field>

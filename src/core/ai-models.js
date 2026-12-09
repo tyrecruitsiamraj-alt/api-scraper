@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { envString } from '../config.js';
-import { DEEPSEEK_BASE, DEEPSEEK_SECRET } from './deepseek-config.js';
+import { DEEPSEEK_BASE, DEEPSEEK_SECRET, OPENROUTER_BASE, aiApiBase, isOpenRouterKey, keyProviderName } from './deepseek-config.js';
 
 /**
  * เลือกโมเดล AI จากที่เซิร์ฟเวอร์ Ollama มีอยู่จริง (ไม่ฝังชื่อโมเดลตัวเดียว — เซิร์ฟเวอร์เปลี่ยนโมเดลได้ตลอด)
@@ -82,11 +82,18 @@ export async function deepseekModel() {
   let model = null;
   let ttl = CACHE_MS;
   try {
-    const res = await fetch(`${DEEPSEEK_BASE}/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`deepseek HTTP ${res.status}`);
+    const auth = { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) };
+    const provider = keyProviderName(key);
+    // OpenRouter เปิดรายชื่อโมเดลให้ทุกคน กุญแจผิดก็ยังได้รายชื่อ → ลองกุญแจที่ /key ก่อน
+    if (isOpenRouterKey(key)) {
+      const check = await fetch(`${OPENROUTER_BASE}/key`, auth);
+      if (!check.ok) throw new Error(`${provider} ไม่รับกุญแจ (HTTP ${check.status})`);
+    }
+    const res = await fetch(`${aiApiBase(key)}/models`, auth);
+    if (!res.ok) throw new Error(`${provider} HTTP ${res.status}`);
     const ids = ((await res.json())?.data ?? []).map((m) => String(m?.id ?? '')).filter(Boolean);
     model = pickDeepseekModel(ids, envString('DEEPSEEK_MODEL'));
-    deepseekLastError = model ? null : 'บัญชี DeepSeek ไม่มีโมเดลข้อความให้ใช้';
+    deepseekLastError = model ? null : `บัญชี ${provider} ไม่มีโมเดล DeepSeek ให้ใช้`;
   } catch (e) {
     deepseekLastError = String(e.message);
     ttl = FAIL_CACHE_MS;
@@ -95,11 +102,17 @@ export async function deepseekModel() {
   return deepseekModelCache.model;
 }
 
-/** ตัวที่ตั้งไว้ (ถ้ามีจริง) → deepseek-chat → ตัวแรกที่ไม่ใช่โมเดลคิดนาน (reasoner) */
+/**
+ * ตัวที่ตั้งไว้ (ถ้ามีจริง) → deepseek-chat → ตัวแรกที่ไม่ใช่โมเดลคิดนาน (reasoner/r1)
+ * รายชื่อจาก OpenRouter มีทุกค่าย: เอาเฉพาะ deepseek/… ไม่เอาตัวฟรี (:free จำกัดจำนวนครั้ง) และตัวย่อส่วน (distill/prover)
+ */
 export function pickDeepseekModel(ids, preferred = '') {
   if (preferred && ids.includes(preferred)) return preferred;
-  if (ids.includes('deepseek-chat')) return 'deepseek-chat';
-  return ids.find((id) => !/reason/i.test(id)) ?? ids[0] ?? null;
+  const viaRouter = ids.some((id) => id.includes('/'));
+  const pool = viaRouter ? ids.filter((id) => id.startsWith('deepseek/') && !/:free$|distill|prover/i.test(id)) : ids;
+  const chat = viaRouter ? 'deepseek/deepseek-chat' : 'deepseek-chat';
+  if (pool.includes(chat)) return chat;
+  return pool.find((id) => !/reason|[-/]r1\b/i.test(id)) ?? pool[0] ?? null;
 }
 
 const isTimeout = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError' || /aborted|timeout/i.test(String(e?.message ?? ''));
@@ -114,7 +127,7 @@ export async function chatJson({ model, system, user, schema, options = {}, time
     const key = await deepseekKey();
     if (!key) throw new Error('deepseek HTTP 401 ยังไม่ได้วางกุญแจ');
     const schemaNote = schema ? `\nตอบเป็น JSON object ตามโครงสร้างนี้เท่านั้น:\n${JSON.stringify(schema)}` : '\nตอบเป็น JSON object เท่านั้น';
-    const res = await fetch(`${DEEPSEEK_BASE}/chat/completions`, {
+    const res = await fetch(`${aiApiBase(key)}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(Math.min(timeoutMs, DEEPSEEK_TIMEOUT_MS)),
@@ -130,7 +143,7 @@ export async function chatJson({ model, system, user, schema, options = {}, time
         ],
       }),
     });
-    if (!res.ok) throw new Error(`deepseek HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`${keyProviderName(key)} HTTP ${res.status}`);
     const json = await res.json();
     const choice = json?.choices?.[0];
     return { content: String(choice?.message?.content ?? ''), doneReason: choice?.finish_reason ?? null };
@@ -209,8 +222,8 @@ export function orderOcrModels(available, preferred) {
   return [...pref, ...local.filter((m) => isOcrModel(m) && !pref.includes(m))];
 }
 
-/** 402/403/404 = เรียกโมเดลนี้ไม่ได้เลย (ไม่มีสิทธิ์/ไม่มีจริง) ต่างจากช้าหรือล่มชั่วคราว */
-export const isUnusableModelError = (e) => /HTTP 40[234]\b/.test(String(e?.message ?? e));
+/** 401/402/403/404 = เรียกโมเดลนี้ไม่ได้เลย (กุญแจผิด/เงินหมด/ไม่มีสิทธิ์/ไม่มีจริง) ต่างจากช้าหรือล่มชั่วคราว */
+export const isUnusableModelError = (e) => /HTTP 40[1234]\b/.test(String(e?.message ?? e));
 
 export function markModelUnusable(model) {
   unusableUntil.set(model, Date.now() + UNUSABLE_MS);
