@@ -351,6 +351,30 @@ async function dismissPostComposerOverlays(page: Page, userLabel: string): Promi
 }
 
 /**
+ * ใส่พื้นหลังสีให้โพสต์ข้อความสั้น (ใบสั่ง Jarvis · 9 ธ.ค. 2569 เจ้าของส่งคลิป: ข้อความไม่เกิน 130 ตัวบนพื้นแดง ข้อมูลเต็มไปคอมเมนต์)
+ * กดปุ่ม "แสดงตัวเลือกพื้นหลัง" แล้วกดพื้นหลังลำดับที่ n — ปุ่มสีชื่อลงท้าย "พื้นหลัง n" (ไทย) / "background n" (อังกฤษ)
+ * ใส่ไม่ได้ (ข้อความยาวเกิน · Facebook ไม่มีปุ่มนี้) = โพสต์ข้อความไม่มีพื้นหลัง แล้วคืนเหตุไว้ลง log
+ */
+async function applyPostBackground(page: Page, dialog: Locator, n: number, userLabel: string): Promise<string | null> {
+  const swatchOf = () =>
+    dialog.locator(`[role="button"][aria-label$="พื้นหลัง ${n}"], [role="button"][aria-label$="background ${n}" i]`).first();
+  if (!(await swatchOf().isVisible().catch(() => false))) {
+    const show = dialog
+      .locator('[aria-label="แสดงตัวเลือกพื้นหลัง"], [aria-label="Show background options"], [aria-label="Show Background Options"]')
+      .first();
+    if (!(await show.isVisible().catch(() => false))) return 'ไม่เจอปุ่มพื้นหลังในหน้าสร้างโพสต์';
+    await humanClick(page, show);
+    await humanPause(page, 500, 1000);
+  }
+  const swatch = swatchOf();
+  if (!(await swatch.isVisible().catch(() => false))) return `ไม่เจอพื้นหลังลำดับ ${n}`;
+  await humanClick(page, swatch);
+  await humanPause(page, 600, 1200);
+  console.log(`🎨 [${userLabel}] ใส่พื้นหลังลำดับ ${n} แล้ว`);
+  return null;
+}
+
+/**
  * แนบรูปเข้าช่องสร้างโพสต์ (Content Orchestrator เฟส 3).
  * FB ซ่อน input[type=file] ไว้ — Playwright setInputFiles ได้แม้ input ถูกซ่อน.
  * ถ้าไม่พบช่อง/พลาด = คืน false แล้วโพสต์เป็นข้อความล้วนต่อ (ไม่ทำให้ทั้งงานพัง).
@@ -695,6 +719,12 @@ export async function postToGroup(
         await humanPause(page, 50, 120);
       }
       await humanPause(page, 600, 1200);
+    }
+
+    // พื้นหลังสี — ข้อความสั้นที่ไม่มีรูปเท่านั้น (Facebook ใส่พื้นหลังกับรูปไม่ได้ และรับข้อความไม่เกิน 130 ตัว)
+    if (postItem.post_bg && !imageAttached && fullCaption.trim() && fullCaption.trim().length <= 130) {
+      const bgIssue = await applyPostBackground(page, composerDialog, postItem.post_bg, userLabel).catch((e) => String(e?.message || e));
+      if (bgIssue) console.log(`⚠️ [${userLabel}] ใส่พื้นหลังไม่ได้ (${bgIssue}) — โพสต์ข้อความไม่มีพื้นหลัง`);
     }
 
     const postBtn = composerDialog.locator(POST_BTN_IN_DIALOG_SEL).last();

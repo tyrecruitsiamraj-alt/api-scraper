@@ -85,6 +85,20 @@ function shortTextFor(postMode, shortText) {
   return t ? t.slice(0, SHORT_TEXT_MAX) : null;
 }
 
+/**
+ * พื้นหลังสีของโพสต์ข้อความสั้น (Jarvis 9 ธ.ค. 2569 เจ้าของ "โพสต์แบบไม่เกิน 130 ตัวอักษรแล้วเอาข้อมูลเต็มไปไว้ในคอมเม้น" + คลิปพื้นแดง)
+ * job_snapshot.post_bg = ลำดับพื้นหลังในหน้าสร้างโพสต์ Facebook 1–8 (1 ม่วงทึบ · 2 แดงทึบ · 3 ดำทึบ · 4 ไล่สีแดงฟ้า ...)
+ * ใช้ได้เฉพาะแบบข้อความสั้น (short_comment · short_only) ที่ไม่แนบรูป — Facebook ไม่ให้ใส่พื้นหลังกับโพสต์ที่มีรูป · อื่น ๆ = null
+ */
+const POST_BG_MAX = 8;
+function postBgFor(postMode, postBg, imageUrl) {
+  const mode = String(postMode || '');
+  if (mode !== 'short_comment' && mode !== 'short_only') return null;
+  if (imageUrl) return null;
+  const n = Number(postBg);
+  return Number.isInteger(n) && n >= 1 && n <= POST_BG_MAX ? n : null;
+}
+
 /** "รูปอย่างเดียว" = โพสต์แค่รูป ไม่มีข้อความ ไม่ตรวจข้อความ ไม่แทน/ต่อท้ายลิงก์สมัคร */
 function isImageOnly(postMode) {
   return String(postMode || '') === 'image_only';
@@ -107,4 +121,4 @@ function linkMatchHint(job) {
   return { caption: postText || caption, imageOnly };
 }
 
-module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, captionToCommentFor, noApplyLink, linkMatchHint, allowedHosts };
+module.exports = { jarvisImageUrl, postModeIssue, imageRefFor, isImageOnly, shortTextFor, postBgFor, captionToCommentFor, noApplyLink, linkMatchHint, allowedHosts };

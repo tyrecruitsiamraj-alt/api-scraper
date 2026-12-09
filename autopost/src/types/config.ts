@@ -34,6 +34,8 @@ export interface PostItem {
   imagePath?: string;
   /** ข้อความสั้นในตัวโพสต์ (ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis) — แคปชันเต็มไปคอมเมนต์ */
   post_text?: string;
+  /** พื้นหลังสีของโพสต์ข้อความสั้น ลำดับ 1–8 ในหน้าสร้างโพสต์ Facebook (ใบสั่ง Jarvis · 9 ธ.ค. 2569) */
+  post_bg?: number;
 }
 
 /** Types for Worker Bot config (User4Worker) */
@@ -102,6 +104,8 @@ export interface DynamicJob {
   image_ref?: string;
   /** ข้อความสั้นในตัวโพสต์ (ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis · 8 ธ.ค. 2569) */
   post_text?: string | null;
+  /** พื้นหลังสีของโพสต์ข้อความสั้น ลำดับ 1–8 (jobs.post_bg · 9 ธ.ค. 2569) */
+  post_bg?: number | null;
   /** ใบสั่ง "รูป + คอมเมนต์" จาก Jarvis (8 ธ.ค. 2569) — โพสต์แค่รูป แคปชันไปคอมเมนต์ ไม่ต้องเปิดสวิตช์บัญชี */
   caption_to_comment?: boolean | null;
 }

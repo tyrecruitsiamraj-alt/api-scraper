@@ -18,7 +18,7 @@ import { renderPoster } from '../../src/core/poster.js';
 import { applyTrustedPosterFacts } from '../../src/core/campaign-facts.js';
 import { postCaptionIssues } from '../../src/core/post-caption-check.js';
 import { groupLinkIssues, parseGroupLinks } from '../../autopost/server/group-apply-link.js';
-import { captionToCommentFor, imageRefFor, isImageOnly, jarvisImageUrl, noApplyLink, postModeIssue, shortTextFor } from '../../autopost/server/jarvis-post-image.js';
+import { captionToCommentFor, imageRefFor, isImageOnly, jarvisImageUrl, noApplyLink, postBgFor, postModeIssue, shortTextFor } from '../../autopost/server/jarvis-post-image.js';
 import { normalizePosterLayout, normalizePosterStandard, posterFieldsForQuality, posterStandardFromFields, POSTER_TEMPLATE_ID, POSTER_TEMPLATE_VERSION, withPosterTemplate, buildPosterSvg } from '../../src/core/poster-template.js';
 import type { PosterLayout, PosterStandard } from '../../src/core/poster-template.js';
 import { evaluateResumeQualification } from '../../src/core/resume-qualification.js';
@@ -3690,6 +3690,8 @@ export type JarvisPostOrder = {
   image_url: string | null;
   /** ข้อความสั้นในตัวโพสต์ (job_snapshot.short_text) — แบบ "ข้อความสั้น + คอมเมนต์" เท่านั้น · แคปชันเต็มไปคอมเมนต์ */
   post_text: string | null;
+  /** พื้นหลังสีของโพสต์ข้อความสั้น (job_snapshot.post_bg · 9 ธ.ค. 2569) ลำดับพื้นหลังใน Facebook 1–8 · null = ไม่มีพื้นหลัง */
+  post_bg: number | null;
   /** "รูป + คอมเมนต์" (8 ธ.ค. 2569) — โพสต์แค่รูป แคปชันเต็มไปคอมเมนต์แรก (jobs.caption_to_comment) */
   caption_to_comment: boolean;
   group_names: string[];
@@ -3792,6 +3794,8 @@ async function ensureJobsPostTextColumn(): Promise<void> {
     await client.query(`ALTER TABLE ${AP}.jobs ADD COLUMN IF NOT EXISTS post_text TEXT`);
     // jobs.caption_to_comment (8 ธ.ค. 2569) — ใบสั่ง "รูป + คอมเมนต์" · เพิ่มอย่างเดียว ค่าเริ่ม false
     await client.query(`ALTER TABLE ${AP}.jobs ADD COLUMN IF NOT EXISTS caption_to_comment BOOLEAN NOT NULL DEFAULT false`);
+    // jobs.post_bg (9 ธ.ค. 2569) — พื้นหลังสีของโพสต์ข้อความสั้น ลำดับ 1–8 ในหน้าสร้างโพสต์ Facebook · เพิ่มอย่างเดียว ค่าเริ่ม null
+    await client.query(`ALTER TABLE ${AP}.jobs ADD COLUMN IF NOT EXISTS post_bg SMALLINT`);
     await client.query('COMMIT');
     jobsPostTextReady = true;
   } catch (e) {
@@ -4168,6 +4172,7 @@ export async function listJarvisPostOrders(opts: { requestNos?: string[]; skipSy
       post_mode: postMode,
       image_url: imageUrl,
       post_text: postText,
+      post_bg: postBgFor(postMode, s.post_bg, imageUrl),
       caption_to_comment: captionToCommentFor(postMode),
       group_names: groupIds.map((id) => groupNames.get(id) ?? id),
       issues,
@@ -4261,11 +4266,12 @@ export async function repostJarvisOrder(requestNo: string, groupIds: string[], r
     // บัญชีที่มีงานอยู่แล้ว ไม่ปฏิเสธ — งานใหม่ต่อคิว worker รับทีละงานต่อบัญชีเอง (ล็อกต่อบัญชีใน claim)
     // รอบโพสต์ซ้ำใช้ลิงก์แยกกลุ่มชุดล่าสุดจาก Jarvis ด้วย (worker แทนลิงก์ตอนโพสต์ — autopost/server/group-apply-link.js)
     await client.query(
-      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref, post_text, caption_to_comment)
-       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6, $7, $8)
+      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref, post_text, caption_to_comment, post_bg)
+       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6, $7, $8, $9)
        ON CONFLICT (id) DO UPDATE SET caption = EXCLUDED.caption, apply_link = EXCLUDED.apply_link, group_links = EXCLUDED.group_links,
-         image_ref = EXCLUDED.image_ref, post_text = EXCLUDED.post_text, caption_to_comment = EXCLUDED.caption_to_comment`,
-      [jobId, `${order.position} · ${requestNo}`, order.caption, order.apply_link, order.group_links.length ? JSON.stringify(order.group_links) : null, imageRefFor(order.post_mode, order.image_url), order.post_text, order.caption_to_comment],
+         image_ref = EXCLUDED.image_ref, post_text = EXCLUDED.post_text, caption_to_comment = EXCLUDED.caption_to_comment,
+         post_bg = EXCLUDED.post_bg`,
+      [jobId, `${order.position} · ${requestNo}`, order.caption, order.apply_link, order.group_links.length ? JSON.stringify(order.group_links) : null, imageRefFor(order.post_mode, order.image_url), order.post_text, order.caption_to_comment, order.post_bg],
     );
     const prior = await client.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${AP}.assignments WHERE id = $1 OR id LIKE $1 || '-r%'`,
@@ -4362,12 +4368,12 @@ export async function postJarvisOrder(requestNo: string, requestedBy: string | n
     // ลิงก์สมัครแยกกลุ่ม (apply_link เดิม + group_links) เก็บไว้ที่งาน worker แทนลิงก์ตอนโพสต์ลงแต่ละกลุ่ม
     const groupLinks = parseGroupLinks(snapshot.rows[0].group_links);
     await client.query(
-      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref, post_text, caption_to_comment)
-       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6, $7, $8)
+      `INSERT INTO ${AP}.jobs (id, title, owner, company, caption, apply_link, group_links, status, image_ref, post_text, caption_to_comment, post_bg)
+       VALUES ($1, $2, 'SO Recruitment', 'SO Recruitment', $3, $4, $5::jsonb, 'pending', $6, $7, $8, $9)
        ON CONFLICT (id) DO UPDATE SET caption = EXCLUDED.caption, title = EXCLUDED.title,
          apply_link = EXCLUDED.apply_link, group_links = EXCLUDED.group_links, image_ref = EXCLUDED.image_ref, post_text = EXCLUDED.post_text,
-         caption_to_comment = EXCLUDED.caption_to_comment`,
-      [jobId, `${order.position} · ${requestNo}`, order.caption, noApplyLink(order.post_mode) ? null : snapshot.rows[0].apply_link, groupLinks.length && !noApplyLink(order.post_mode) ? JSON.stringify(groupLinks) : null, imageRefFor(order.post_mode, order.image_url), order.post_text, order.caption_to_comment],
+         caption_to_comment = EXCLUDED.caption_to_comment, post_bg = EXCLUDED.post_bg`,
+      [jobId, `${order.position} · ${requestNo}`, order.caption, noApplyLink(order.post_mode) ? null : snapshot.rows[0].apply_link, groupLinks.length && !noApplyLink(order.post_mode) ? JSON.stringify(groupLinks) : null, imageRefFor(order.post_mode, order.image_url), order.post_text, order.caption_to_comment, order.post_bg],
     );
     const prior = await client.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${AP}.assignments WHERE id = $1 OR id LIKE $1 || '-r%'`,

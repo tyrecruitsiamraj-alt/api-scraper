@@ -406,6 +406,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         image_ref: job.image_ref,
         imagePath: imagePath || undefined,
         post_text: job.post_text?.trim() || undefined,
+        post_bg: job.post_bg ? Number(job.post_bg) : undefined,
       };
       const gID = item.fb_group_id;
       await runLog({
