@@ -5405,6 +5405,8 @@ export type MachineStatusRow = {
     deepseek: 'no_key' | 'ok' | 'error' | null;
     deepseek_model: string | null;
     deepseek_error: string | null;
+    /** รุ่นที่บัญชีมีให้เลือก (ไม่มีคำนำหน้า deepseek:) */
+    deepseek_models: string[];
   } | null;
 };
 
@@ -5419,6 +5421,7 @@ function machineAi(raw: unknown): MachineStatusRow['ai'] {
     deepseek: ai.deepseek === 'no_key' || ai.deepseek === 'ok' || ai.deepseek === 'error' ? ai.deepseek : null,
     deepseek_model: typeof ai.deepseek_model === 'string' ? ai.deepseek_model : null,
     deepseek_error: typeof ai.deepseek_error === 'string' ? ai.deepseek_error : null,
+    deepseek_models: Array.isArray(ai.deepseek_models) ? ai.deepseek_models.filter((m): m is string => typeof m === 'string') : [],
   };
 }
 

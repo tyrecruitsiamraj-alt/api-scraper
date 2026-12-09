@@ -11,7 +11,7 @@ import { MAX_GROUPS_PER_ADD, parseGroupLinks } from '../../src/core/group-links.
 import { dailyCapCeiling } from '../../autopost/server/post-pacing.js';
 import { dismissCommentLead, requestAiCall, saveJarvisLeadsKey, saveManualReply, saveReplyTemplate } from './comment-leads';
 import type { ReplyKind } from './comment-leads';
-import { checkDeepseekKey, deleteDeepseekKey, saveDeepseekKey } from './ai-settings';
+import { checkDeepseekKey, deleteDeepseekKey, saveDeepseekKey, saveDeepseekModel } from './ai-settings';
 import { replyTemplateProblem } from '../../autopost/server/comment-reply-templates.js';
 import { q } from './db';
 import { clearAccountVerification } from './post-tasks';
@@ -286,6 +286,22 @@ export async function saveDeepseekKeyAction(formData: FormData) {
       await saveDeepseekKey(key, session.user?.email ?? session.user?.name ?? null);
       notice = 'บันทึกกุญแจแล้ว ถ้าเซิร์ฟเวอร์ AI บริษัทไม่ตอบใน 30 วินาที เครื่อง Scrap จะใช้ DeepSeek แทน';
     }
+  }
+  revalidatePath('/settings/ai');
+  redirect(`/settings/ai?notice=${encodeURIComponent(notice)}`);
+}
+
+/** เลือกรุ่น DeepSeek (ว่าง = อัตโนมัติ) · เครื่อง Scrap อ่านค่าใหม่ภายใน 1 นาที */
+export async function saveDeepseekModelAction(formData: FormData) {
+  const session = await getServerSession(authOptions);
+  if (!session) throw new Error('unauthorized');
+  const model = String(formData.get('model') ?? '').trim();
+  let notice: string;
+  if (model && !/^[A-Za-z0-9._:/-]{2,120}$/.test(model)) {
+    notice = 'ชื่อรุ่นไม่ถูกต้อง';
+  } else {
+    await saveDeepseekModel(model, session.user?.email ?? session.user?.name ?? null);
+    notice = model ? `เลือกรุ่น ${model} แล้ว เครื่อง Scrap ใช้รุ่นนี้ภายใน 1 นาที` : 'กลับไปเลือกรุ่นอัตโนมัติแล้ว';
   }
   revalidatePath('/settings/ai');
   redirect(`/settings/ai?notice=${encodeURIComponent(notice)}`);

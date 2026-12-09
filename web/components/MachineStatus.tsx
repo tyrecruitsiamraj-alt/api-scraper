@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { updateWorkersCodeAction } from '@/lib/actions';
+import { workerLabel } from '@/lib/worker-label';
 
 /** เครื่อง Scrap: แปลงเนื้องาน/อ่านไฟล์แนบใช้ได้ไหม บอกเป็นคำ */
 function AiStatus({ ai }: { ai: NonNullable<MachineStatusRow['ai']> }) {
@@ -45,8 +46,7 @@ export async function MachineStatus({ kind, back }: { kind?: 'autopost' | 'scrap
         {rows.length === 0 && <p className="text-sm text-muted-foreground">ยังไม่มีเครื่องที่ส่งสัญญาณเข้ามาใน 7 วัน</p>}
         {rows.map((m) => (
           <div key={`${m.kind}-${m.name}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <span className="font-medium">{m.name}</span>
-            <span className="text-muted-foreground">{m.kind === 'autopost' ? 'โพสต์' : 'Scrap'}</span>
+            <span className="font-medium" title={m.name}>{workerLabel(m.name, m.kind)}</span>
             {m.online ? (
               <Badge variant="outline" className="border-success/30 bg-success/10 text-success">
                 <span className="size-2 rounded-full bg-success" aria-hidden="true" />

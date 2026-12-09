@@ -1,4 +1,4 @@
-import { deleteDeepseekKeyAction, saveDeepseekKeyAction } from '@/lib/actions';
+import { deleteDeepseekKeyAction, saveDeepseekKeyAction, saveDeepseekModelAction } from '@/lib/actions';
 import { deepseekKeyStatus } from '@/lib/ai-settings';
 import { listMachineStatus } from '@/lib/repo';
 import type { MachineStatusRow } from '@/lib/repo';
@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { workerLabel } from '@/lib/worker-label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 export const dynamic = 'force-dynamic';
@@ -45,6 +47,9 @@ export default async function AiSettingsPage(props: { searchParams?: Promise<{ n
   const notice = typeof searchParams?.notice === 'string' ? searchParams.notice : null;
   const [key, { machines }] = await Promise.all([deepseekKeyStatus(), listMachineStatus()]);
   const scrapers = machines.filter((m) => m.kind === 'scraper' && m.online);
+  // รายชื่อรุ่นมาจากเครื่อง Scrap (ดึงจากบัญชีจริงด้วยกุญแจที่วางไว้) · หน้าเว็บไม่ถอดกุญแจไปเรียกเอง
+  const models = [...new Set(scrapers.flatMap((m) => m.ai?.deepseek_models ?? []))].sort();
+  const pickedGone = Boolean(key.model && !models.includes(key.model));
 
   return (
     <div className="flex flex-col gap-5">
@@ -77,6 +82,28 @@ export default async function AiSettingsPage(props: { searchParams?: Promise<{ n
             <Button size="sm" className="self-start">บันทึกกุญแจ</Button>
           </form>
           {key.configured && (
+            <form action={saveDeepseekModelAction} className="flex flex-col gap-2">
+              <Field>
+                <FieldLabel htmlFor="deepseek-model">รุ่น</FieldLabel>
+                <NativeSelect id="deepseek-model" name="model" defaultValue={key.model ?? ''} disabled={models.length === 0 && !key.model}>
+                  <NativeSelectOption value="">อัตโนมัติ (deepseek-chat)</NativeSelectOption>
+                  {models.map((m) => (
+                    <NativeSelectOption key={m} value={m}>{m}</NativeSelectOption>
+                  ))}
+                  {pickedGone && key.model && (
+                    <NativeSelectOption value={key.model}>{key.model} (บัญชีไม่มีรุ่นนี้แล้ว ใช้อัตโนมัติแทน)</NativeSelectOption>
+                  )}
+                </NativeSelect>
+                <FieldDescription>
+                  {models.length === 0
+                    ? 'ยังไม่มีรายชื่อรุ่น รอเครื่อง Scrap ส่งสถานะรอบถัดไปแล้วรีเฟรชหน้านี้'
+                    : 'รุ่นที่มีในบัญชีของกุญแจนี้ · รุ่นชื่อมี r1 หรือ reasoner คิดนานกว่าและแพงกว่า'}
+                </FieldDescription>
+              </Field>
+              <Button size="sm" variant="outline" className="self-start" disabled={models.length === 0 && !key.model}>ใช้รุ่นนี้</Button>
+            </form>
+          )}
+          {key.configured && (
             <form action={deleteDeepseekKeyAction}>
               <Button type="submit" variant="outline" size="sm">เอากุญแจออก</Button>
             </form>
@@ -86,14 +113,14 @@ export default async function AiSettingsPage(props: { searchParams?: Promise<{ n
 
       <Card>
         <CardHeader>
-          <CardTitle>เครื่อง Scrap ตอนนี้</CardTitle>
+          <CardTitle>ตัวค้นผู้สมัครตอนนี้</CardTitle>
           <CardDescription>เครื่องส่งสถานะทุกไม่กี่นาที หลังวางกุญแจรอประมาณ 2 นาทีแล้วรีเฟรชหน้านี้</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>เครื่อง</TableHead>
+                <TableHead>ตัวค้น</TableHead>
                 <TableHead>งาน AI ใช้</TableHead>
                 <TableHead>เซิร์ฟเวอร์ AI บริษัท</TableHead>
                 <TableHead>DeepSeek</TableHead>
@@ -103,12 +130,12 @@ export default async function AiSettingsPage(props: { searchParams?: Promise<{ n
             <TableBody>
               {scrapers.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-muted-foreground">ไม่มีเครื่อง Scrap ออนไลน์</TableCell>
+                  <TableCell colSpan={5} className="text-muted-foreground">ไม่มีตัวค้นผู้สมัครออนไลน์</TableCell>
                 </TableRow>
               )}
               {scrapers.map((m) => (
                 <TableRow key={m.name}>
-                  <TableCell className="font-medium">{m.name}</TableCell>
+                  <TableCell className="font-medium" title={m.name}>{workerLabel(m.name, m.kind)}</TableCell>
                   <TableCell>{m.ai ? usingText(m.ai) : '-'}</TableCell>
                   <TableCell>{m.ai ? localText(m.ai) : '-'}</TableCell>
                   <TableCell className="whitespace-normal">{m.ai ? deepseekText(m.ai) : '-'}</TableCell>

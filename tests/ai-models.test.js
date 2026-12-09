@@ -113,7 +113,7 @@ async function withFake(tag, opts, fn) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = fakeFetch(opts);
   process.env.OLLAMA_HOST = `http://${tag}.test`;
-  mod.setDeepseekKeyLoader(async () => (opts.key === undefined ? FAKE_KEY : opts.key));
+  mod.setDeepseekKeyLoader(async () => (opts.key === undefined ? FAKE_KEY : opts.key), async () => opts.choice ?? null);
   try {
     await fn(mod);
   } finally {
@@ -272,4 +272,28 @@ test('หน้าตากุญแจบอกที่ส่ง: sk-or- = Ope
   assert.equal(aiApiBase(FAKE_KEY), 'https://api.deepseek.com');
   assert.equal(keyCheckUrl(FAKE_KEY), 'https://api.deepseek.com/models');
   assert.equal(keyProviderName(FAKE_KEY), 'DeepSeek');
+});
+
+// ---- เลือกรุ่นจากหน้า ตั้งค่า › AI (เจ้าของขอ 9 ธ.ค. 2569 "ไม่มีให้เลือกรุ่นหรอ") ----
+test('เลือกรุ่นไว้ → ใช้รุ่นนั้น · หน้าเว็บได้รายชื่อรุ่นที่เลือกได้', async () => {
+  await withFake('or-choice', { key: ROUTER_KEY, choice: 'deepseek/deepseek-r1', localChat: 'timeout' }, async ({ withTextModel, aiStatus }) => {
+    assert.equal(await withTextModel(async (m) => m), 'deepseek:deepseek/deepseek-r1');
+    const s = await aiStatus();
+    assert.deepEqual(s.deepseek_models, ['deepseek/deepseek-r1', 'deepseek/deepseek-chat']);
+    assert.equal(s.deepseek_choice, 'deepseek/deepseek-r1');
+  });
+});
+
+test('รุ่นที่เลือกไว้ไม่มีในบัญชีแล้ว / เป็นตัวฟรี → ใช้อัตโนมัติ', async () => {
+  await withFake('or-choice-gone', { key: ROUTER_KEY, choice: 'deepseek/deepseek-chat:free', localChat: 'timeout' }, async ({ withTextModel }) => {
+    assert.equal(await withTextModel(async (m) => m), 'deepseek:deepseek/deepseek-chat');
+  });
+});
+
+test('ยังไม่วางกุญแจ → ไม่ส่งรายชื่อรุ่น', async () => {
+  await withFake('or-nokey-list', { key: null, choice: 'deepseek/deepseek-r1' }, async ({ aiStatus }) => {
+    const s = await aiStatus();
+    assert.deepEqual(s.deepseek_models, []);
+    assert.equal(s.deepseek_choice, null);
+  });
 });

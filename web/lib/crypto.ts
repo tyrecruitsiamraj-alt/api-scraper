@@ -1,5 +1,5 @@
 import 'server-only';
-import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 /**
  * AES-256-GCM encryption for connector credentials at rest.
@@ -20,6 +20,14 @@ export function encryptSecret(plain: string): string {
   const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, enc]).toString('base64');
+}
+
+/** ถอดค่าที่ encryptSecret เก็บไว้ (รูปแบบเดียวกับ src/db/crypto.js) — ใช้กับค่าที่ไม่ใช่รหัสผ่าน เช่น รุ่น AI ที่เลือก */
+export function decryptSecret(payload: string): string {
+  const buf = Buffer.from(String(payload), 'base64');
+  const decipher = createDecipheriv('aes-256-gcm', key(), buf.subarray(0, 12));
+  decipher.setAuthTag(buf.subarray(12, 28));
+  return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
 }
 
 /**

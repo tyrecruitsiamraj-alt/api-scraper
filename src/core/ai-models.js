@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { envString } from '../config.js';
-import { DEEPSEEK_BASE, DEEPSEEK_SECRET, OPENROUTER_BASE, aiApiBase, isOpenRouterKey, keyProviderName } from './deepseek-config.js';
+import { DEEPSEEK_BASE, DEEPSEEK_MODEL_SETTING, DEEPSEEK_SECRET, OPENROUTER_BASE, aiApiBase, isOpenRouterKey, keyProviderName } from './deepseek-config.js';
 
 /**
  * เลือกโมเดล AI จากที่เซิร์ฟเวอร์ Ollama มีอยู่จริง (ไม่ฝังชื่อโมเดลตัวเดียว — เซิร์ฟเวอร์เปลี่ยนโมเดลได้ตลอด)
@@ -32,54 +32,63 @@ let tagsCache = { at: 0, base: '', models: null, ttl: CACHE_MS };
 let pdfToolCache = null;
 const unusableUntil = new Map();
 let localProbe = { at: 0, ttl: 0, up: false, model: null };
-let keyCache = { at: 0, key: null };
-let deepseekModelCache = { at: 0, key: null, model: null, ttl: 0 };
+let keyCache = { at: 0, key: null, choice: null };
+let deepseekModelCache = { at: 0, key: null, choice: null, model: null, choices: [], ttl: 0 };
 let deepseekLastError = null;
 
 export const isDeepseekModel = (name) => String(name).startsWith(DEEPSEEK_PREFIX);
 
-/** กุญแจ DeepSeek จากตาราง integration_secrets (เข้ารหัส) · ตอนรันเทสต์ไม่แตะฐาน */
-async function loadKeyFromDb() {
+/** ค่าจากตาราง integration_secrets (เข้ารหัส) · ตอนรันเทสต์ไม่แตะฐาน */
+async function loadSecretFromDb(name) {
   if (process.env.NODE_TEST_CONTEXT) return null;
   const [{ query }, { decryptSecret }] = await Promise.all([import('../db/pool.js'), import('../db/crypto.js')]);
-  const { rows } = await query(`SELECT secret_enc FROM "so-candidate-data".integration_secrets WHERE name = $1`, [DEEPSEEK_SECRET]);
+  const { rows } = await query(`SELECT secret_enc FROM "so-candidate-data".integration_secrets WHERE name = $1`, [name]);
   return rows[0]?.secret_enc ? decryptSecret(rows[0].secret_enc) : null;
 }
-let keyLoader = loadKeyFromDb;
+let keyLoader = () => loadSecretFromDb(DEEPSEEK_SECRET);
+let choiceLoader = () => loadSecretFromDb(DEEPSEEK_MODEL_SETTING);
 
-/** เทสต์ใส่ตัวอ่านกุญแจเอง (ห้ามต่อฐาน) · ล้างที่จำไว้ทั้งหมด */
-export function setDeepseekKeyLoader(fn) {
+/** เทสต์ใส่ตัวอ่านกุญแจ/รุ่นที่เลือกเอง (ห้ามต่อฐาน) · ล้างที่จำไว้ทั้งหมด */
+export function setDeepseekKeyLoader(fn, choiceFn = async () => null) {
   keyLoader = fn;
-  keyCache = { at: 0, key: null };
-  deepseekModelCache = { at: 0, key: null, model: null, ttl: 0 };
+  choiceLoader = choiceFn;
+  keyCache = { at: 0, key: null, choice: null };
+  deepseekModelCache = { at: 0, key: null, choice: null, model: null, choices: [], ttl: 0 };
   localProbe = { at: 0, ttl: 0, up: false, model: null };
   deepseekLastError = null;
   unusableUntil.clear();
 }
 
-async function deepseekKey() {
-  if (keyCache.at && Date.now() - keyCache.at < KEY_CACHE_MS) return keyCache.key;
+async function loadKeyAndChoice() {
+  if (keyCache.at && Date.now() - keyCache.at < KEY_CACHE_MS) return keyCache;
   let key = null;
+  let choice = null;
   try {
     key = String((await keyLoader()) ?? '').trim() || null;
+    choice = key ? String((await choiceLoader()) ?? '').trim() || null : null;
   } catch (e) {
     // ตารางยังไม่มี = ยังไม่เคยวางกุญแจ
     if (e?.code !== '42P01') console.warn(`  [ai-models] อ่านกุญแจ DeepSeek ไม่ได้ (${e.message})`);
   }
-  keyCache = { at: Date.now(), key };
-  return key;
+  keyCache = { at: Date.now(), key, choice };
+  return keyCache;
+}
+
+async function deepseekKey() {
+  return (await loadKeyAndChoice()).key;
 }
 
 /** เลือกโมเดล DeepSeek จากรายชื่อที่บัญชีใช้ได้จริง · ไม่มีกุญแจ/กุญแจใช้ไม่ได้ = null */
 export async function deepseekModel() {
-  const key = await deepseekKey();
+  const { key, choice } = await loadKeyAndChoice();
   if (!key) {
     deepseekLastError = null;
     return null;
   }
   const c = deepseekModelCache;
-  if (c.key === key && Date.now() - c.at < c.ttl) return c.model;
+  if (c.key === key && c.choice === choice && Date.now() - c.at < c.ttl) return c.model;
   let model = null;
+  let choices = [];
   let ttl = CACHE_MS;
   try {
     const auth = { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) };
@@ -92,13 +101,14 @@ export async function deepseekModel() {
     const res = await fetch(`${aiApiBase(key)}/models`, auth);
     if (!res.ok) throw new Error(`${provider} HTTP ${res.status}`);
     const ids = ((await res.json())?.data ?? []).map((m) => String(m?.id ?? '')).filter(Boolean);
-    model = pickDeepseekModel(ids, envString('DEEPSEEK_MODEL'));
+    choices = deepseekChoices(ids);
+    model = pickDeepseekModel(ids, choice || envString('DEEPSEEK_MODEL'));
     deepseekLastError = model ? null : `บัญชี ${provider} ไม่มีโมเดล DeepSeek ให้ใช้`;
   } catch (e) {
     deepseekLastError = String(e.message);
     ttl = FAIL_CACHE_MS;
   }
-  deepseekModelCache = { at: Date.now(), key, model: model ? `${DEEPSEEK_PREFIX}${model}` : null, ttl };
+  deepseekModelCache = { at: Date.now(), key, choice, model: model ? `${DEEPSEEK_PREFIX}${model}` : null, choices, ttl };
   return deepseekModelCache.model;
 }
 
@@ -107,12 +117,17 @@ export async function deepseekModel() {
  * รายชื่อจาก OpenRouter มีทุกค่าย: เอาเฉพาะ deepseek/… ไม่เอาตัวฟรี (:free จำกัดจำนวนครั้ง) และตัวย่อส่วน (distill/prover)
  */
 export function pickDeepseekModel(ids, preferred = '') {
-  if (preferred && ids.includes(preferred)) return preferred;
-  const viaRouter = ids.some((id) => id.includes('/'));
-  const pool = viaRouter ? ids.filter((id) => id.startsWith('deepseek/') && !/:free$|distill|prover/i.test(id)) : ids;
-  const chat = viaRouter ? 'deepseek/deepseek-chat' : 'deepseek-chat';
+  const pool = deepseekChoices(ids);
+  if (preferred && pool.includes(preferred)) return preferred;
+  const chat = ids.some((id) => id.includes('/')) ? 'deepseek/deepseek-chat' : 'deepseek-chat';
   if (pool.includes(chat)) return chat;
   return pool.find((id) => !/reason|[-/]r1\b/i.test(id)) ?? pool[0] ?? null;
+}
+
+/** รุ่นที่ให้คนเลือกในหน้าเว็บ: รายชื่อ OpenRouter เอาเฉพาะ deepseek/… ที่ไม่ใช่ตัวฟรี/ตัวย่อส่วน · DeepSeek ตรง = ทุกตัว */
+export function deepseekChoices(ids) {
+  const viaRouter = ids.some((id) => id.includes('/'));
+  return viaRouter ? ids.filter((id) => id.startsWith('deepseek/') && !/:free$|distill|prover/i.test(id)) : [...ids];
 }
 
 const isTimeout = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError' || /aborted|timeout/i.test(String(e?.message ?? ''));
@@ -393,5 +408,8 @@ export async function aiStatus() {
     deepseek: !key ? 'no_key' : (await deepseekModel()) ? 'ok' : 'error',
     deepseek_model: deepseekModelCache.model,
     deepseek_error: deepseekLastError,
+    // ให้หน้า ตั้งค่า › AI แสดงรุ่นให้เลือก · รุ่นที่เลือกไว้แต่บัญชีไม่มีแล้ว = ใช้อัตโนมัติแทน (หน้าเว็บบอก)
+    deepseek_models: key ? deepseekModelCache.choices : [],
+    deepseek_choice: key ? keyCache.choice : null,
   };
 }
