@@ -2263,6 +2263,15 @@ export type ScrapeTaskOverrides = {
 };
 
 /** สร้าง Scraping task จากคำขอ So Recruit แบบ idempotent แล้วส่ง id กลับให้ action enqueue. */
+/** เป้าจากใบสั่งของ Jarvis: scrape_target ก่อน ไม่มีใช้ qty · ไม่ใช่เลขบวก = null */
+export function snapshotTarget(snapshot: Record<string, unknown>): number | null {
+  for (const v of [snapshot.scrape_target, snapshot.qty]) {
+    const n = Math.floor(Number(v));
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
 export async function createScrapeTaskFromSoRecruit(
   requestNo: string,
   connectorId: string,
@@ -2347,7 +2356,8 @@ export async function createScrapeTaskFromSoRecruit(
   }
   assertAgeRange(criteria);
   const position = criteria.position || req[0].erp_title || '';
-  const target = Math.max(1, overrides?.target || req[0].erp_remaining || req[0].erp_qty || 20);
+  // ใบที่ไม่มีแถว ERP (กล่องลอยสั่งด้วยเลข BOX-<BU>-<ประเภท>) ใช้เป้าที่ Jarvis ใส่มา ไม่ตกไป 20 เสมอ
+  const target = Math.max(1, overrides?.target || req[0].erp_remaining || req[0].erp_qty || snapshotTarget(rawSnapshot) || 20);
 
   let taskId: string | undefined;
   if (existing[0]) {

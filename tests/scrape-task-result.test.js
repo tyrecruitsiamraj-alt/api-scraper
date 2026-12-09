@@ -159,3 +159,16 @@ test('รอเน็ตได้ไม่เกิน 3 วัน แล้ว�
   assert.match(note, /เครื่องค้นหาเข้าเว็บหางานไม่ได้/);
   assert.doesNotMatch(note, /ERR_|page\.goto/);
 });
+
+// ใบจากกล่องลอยของ Jarvis (เลข BOX-<BU>-<ประเภท>) ไม่มีแถว ERP — เป้าต้องมาจากใบสั่ง ไม่ตกไป 20 เสมอ (9 ธ.ค. 2569)
+test('เป้างาน Scrap: ERP ก่อน แล้วค่อย scrape_target/qty ของใบสั่ง ก่อนตกไป 20', () => {
+  const repo = fs.readFileSync(new URL('../web/lib/repo.ts', import.meta.url), 'utf8');
+  assert.match(repo, /overrides\?\.target \|\| req\[0\]\.erp_remaining \|\| req\[0\]\.erp_qty \|\| snapshotTarget\(rawSnapshot\) \|\| 20/);
+  const src = repo.slice(repo.indexOf('export function snapshotTarget'), repo.indexOf('export async function createScrapeTaskFromSoRecruit'));
+  const js = src.replace('export function snapshotTarget(snapshot: Record<string, unknown>): number | null', 'function snapshotTarget(snapshot)');
+  const snapshotTarget = new Function(`${js}; return snapshotTarget;`)();
+  assert.equal(snapshotTarget({ scrape_target: 35, qty: 3 }), 35);
+  assert.equal(snapshotTarget({ scrape_target: '', qty: '4' }), 4);
+  assert.equal(snapshotTarget({ scrape_target: 0, qty: null }), null);
+  assert.equal(snapshotTarget({}), null);
+});
