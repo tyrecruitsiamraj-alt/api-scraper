@@ -12,6 +12,7 @@ import {
   taskRoundStart,
   candidatesForRuns,
   claimTaskExecution,
+  orphanedTaskRetryAt,
   dueTasks,
   extractedTextForCandidate,
   fillCandidateContacts,
@@ -184,6 +185,11 @@ function alertNetworkDown(platform, rawError) {
 export async function runTask(t, runtime) {
   const claimedTask = await claimTaskExecution(t.id);
   if (!claimedTask) {
+    const retryAt = await orphanedTaskRetryAt(t.id);
+    if (retryAt) {
+      console.log(`  ${t.name}: งานค้างจากเครื่องที่เริ่มใหม่ — รอคืนงานแล้วค้นต่อ`);
+      return { skipped: true, reason: 'task_orphaned', retryAt };
+    }
     console.log(`  ${t.name}: skipped — another worker already owns this task`);
     return { skipped: true, reason: 'task_already_running' };
   }

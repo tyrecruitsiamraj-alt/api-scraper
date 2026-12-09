@@ -114,7 +114,7 @@ export async function deepseekModel() {
 
 /**
  * ตัวที่ตั้งไว้ (ถ้ามีจริง) → deepseek-chat → ตัวแรกที่ไม่ใช่โมเดลคิดนาน (reasoner/r1)
- * รายชื่อจาก OpenRouter มีทุกค่าย: เอาเฉพาะ deepseek/… ไม่เอาตัวฟรี (:free จำกัดจำนวนครั้ง) และตัวย่อส่วน (distill/prover)
+ * รายชื่อจาก OpenRouter มีทุกค่าย: เอาเฉพาะ deepseek/… ไม่เอาตัวแปรท้าย ":" (:free จำกัดจำนวนครั้ง · :batch · :tee) และตัวย่อส่วน (distill/prover)
  */
 export function pickDeepseekModel(ids, preferred = '') {
   const pool = deepseekChoices(ids);
@@ -124,10 +124,10 @@ export function pickDeepseekModel(ids, preferred = '') {
   return pool.find((id) => !/reason|[-/]r1\b/i.test(id)) ?? pool[0] ?? null;
 }
 
-/** รุ่นที่ให้คนเลือกในหน้าเว็บ: รายชื่อ OpenRouter เอาเฉพาะ deepseek/… ที่ไม่ใช่ตัวฟรี/ตัวย่อส่วน · DeepSeek ตรง = ทุกตัว */
+/** รุ่นที่ให้คนเลือกในหน้าเว็บ: รายชื่อ OpenRouter เอาเฉพาะ deepseek/… ตัวหลัก (ไม่มี :free/:batch/:tee) ไม่เอาตัวย่อส่วน · DeepSeek ตรง = ทุกตัว */
 export function deepseekChoices(ids) {
   const viaRouter = ids.some((id) => id.includes('/'));
-  return viaRouter ? ids.filter((id) => id.startsWith('deepseek/') && !/:free$|distill|prover/i.test(id)) : [...ids];
+  return viaRouter ? ids.filter((id) => id.startsWith('deepseek/') && !id.includes(':') && !/distill|prover/i.test(id)) : [...ids];
 }
 
 const isTimeout = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError' || /aborted|timeout/i.test(String(e?.message ?? ''));

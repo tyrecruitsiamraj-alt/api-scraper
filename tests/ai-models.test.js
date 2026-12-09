@@ -87,7 +87,7 @@ function timeoutError() {
 
 /** เซิร์ฟเวอร์ปลอม: รายชื่อโมเดลบริษัท · คำสั้นของเครื่องบริษัท (ตอบ/ค้าง) · รายชื่อโมเดล DeepSeek */
 // รายชื่อแบบ OpenRouter (ทุกค่ายปนกัน)
-const ROUTER_IDS = ['openai/gpt-5-mini', 'deepseek/deepseek-r1', 'deepseek/deepseek-chat:free', 'deepseek/deepseek-chat', 'deepseek/deepseek-r1-distill-llama-70b'];
+const ROUTER_IDS = ['openai/gpt-5-mini', 'deepseek/deepseek-r1', 'deepseek/deepseek-chat:free', 'deepseek/deepseek-chat:batch', 'deepseek/deepseek-v4-pro:tee', 'deepseek/deepseek-chat', 'deepseek/deepseek-r1-distill-llama-70b'];
 
 function fakeFetch({ local = ['qwen3.5:9b'], localChat = 'ok', deepseekIds = ['deepseek-chat', 'deepseek-reasoner'], routerIds = ROUTER_IDS, routerKeyOk = true, calls = [] } = {}) {
   return async (url, init = {}) => {

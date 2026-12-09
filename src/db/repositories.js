@@ -131,6 +131,24 @@ export async function claimTaskExecution(id) {
   return rows[0] ?? null;
 }
 
+/**
+ * งานค้างสถานะ "กำลังค้น" โดยไม่มีเครื่องไหนถือคิวอยู่ (เครื่องเริ่มใหม่กลางงาน) → คืนเวลาที่ตัวคืนงานค้าง
+ * (recoverStaleRunningTasks, 10 นาที) จะปล่อยงานนี้ · มีอีกคิวถือจริง = คิวซ้ำ คืน null
+ * นับคิวที่ running ได้ไม่เกิน 1 เพราะคิวที่กำลังถามอยู่ก็ running อยู่เอง
+ * 9 ธ.ค. 2569: อัปเดตโค้ดกลางงาน "งานตัดไม้ใหญ่" คิวถูกปิดว่า "รันอยู่แล้วในอีกช่อง" ทั้งที่ไม่มีใครรัน งานหายจากคิว
+ */
+export async function orphanedTaskRetryAt(id) {
+  const { rows } = await query(
+    `SELECT t.updated_at + interval '10 minutes 30 seconds' AS retry_at
+       FROM scrape_tasks t
+      WHERE t.id=$1 AND t.status='running'
+        AND (SELECT count(*) FROM work_queue w
+              WHERE w.type='scrape' AND w.ref_id=t.id::text AND w.status='running') <= 1`,
+    [id],
+  );
+  return rows[0]?.retry_at ?? null;
+}
+
 /** Enqueue a job into the unified work_queue. Returns the new row id. */
 export async function enqueueWorkTask({ type, module, connectorKey, refId = null, payload = {}, ownerUser = null, preferredWorker = null, priority = 0 }) {
   const { rows } = await query(

@@ -6,6 +6,11 @@
 export function requireSuccessfulScrapeTaskResult(result) {
   // คิวซ้ำของงานที่อีกช่องรันอยู่แล้ว: ปิดคิวนี้เงียบ ๆ ไม่ลองใหม่ (ลองใหม่มีแต่แจ้งเตือนหลอก)
   if (result?.skipped && result.reason === 'task_already_running') return result;
+  // งานค้างจากเครื่องที่เริ่มใหม่กลางงาน: คิวรอจนตัวคืนงานค้างปล่อยงาน แล้วค้นต่อเอง ไม่นับรอบลองใหม่ ไม่ตีกลับ
+  if (result?.skipped && result.reason === 'task_orphaned') {
+    const retryAt = new Date(Math.max(Date.now() + 60_000, new Date(result.retryAt).getTime() || 0));
+    throw cooldownError(`รอคิว: เครื่องค้นเริ่มใหม่ระหว่างค้น จะค้นต่อเอง ${bangkokShortTime(retryAt)}`, retryAt, { waiting: true });
+  }
   if (result?.skipped) {
     throw new Error(`scrape task was not executed: ${result.reason || 'already running'}`);
   }

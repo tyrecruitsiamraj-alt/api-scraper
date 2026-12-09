@@ -30,6 +30,24 @@ test('คิวซ้ำของงานที่อีกช่องรั�
   assert.equal(classifyScrapeTaskResult(dup), 'already_running');
 });
 
+test('งานค้างจากเครื่องที่เริ่มใหม่กลางงาน: คิวรอแล้วค้นต่อเอง ไม่ปิดว่ารันซ้ำ', () => {
+  const at = new Date(Date.now() + 8 * 60_000);
+  let err;
+  try { requireSuccessfulScrapeTaskResult({ skipped: true, reason: 'task_orphaned', retryAt: at }); } catch (e) { err = e; }
+  assert.ok(err, 'ต้องไม่ปิดคิวเงียบ ๆ');
+  assert.equal(err.waiting, true);
+  assert.equal(err.retryAt.getTime(), at.getTime());
+  assert.match(err.message, /^รอคิว: เครื่องค้นเริ่มใหม่ระหว่างค้น จะค้นต่อเอง/);
+  // เวลาปล่อยงานผ่านไปแล้ว (ตัวคืนงานยังไม่ทันวิ่ง) = รออีกอย่างน้อย 1 นาที ไม่วนรับงานถี่
+  try { requireSuccessfulScrapeTaskResult({ skipped: true, reason: 'task_orphaned', retryAt: new Date(Date.now() - 60_000) }); } catch (e) { err = e; }
+  assert.ok(err.retryAt.getTime() >= Date.now() + 55_000);
+  // ตัวรับงานต้องถามก่อนว่าเป็นงานค้างไหม ก่อนจะสรุปว่าอีกช่องรันอยู่
+  const src = fs.readFileSync(new URL('../src/tasks-worker.js', import.meta.url), 'utf8');
+  assert.ok(src.indexOf('orphanedTaskRetryAt(t.id)') < src.indexOf("reason: 'task_already_running'"));
+  const repo = fs.readFileSync(new URL('../src/db/repositories.js', import.meta.url), 'utf8');
+  assert.match(repo, /w\.status='running'\) <= 1/);
+});
+
 test('งานที่ข้ามด้วยเหตุอื่นยังนับว่าล้ม', () => {
   assert.throws(() => requireSuccessfulScrapeTaskResult({ skipped: true, reason: 'something_else' }), /something_else/);
 });
