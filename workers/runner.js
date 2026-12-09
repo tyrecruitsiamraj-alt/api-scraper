@@ -376,6 +376,9 @@ async function runWithLease(job, handler) {
   let leaseError = null;
   const timer = setInterval(() => {
     void renewLease(job.id).catch((e) => { leaseError = e; });
+    // ส่งสถานะเครื่องระหว่างทำงานด้วย ไม่ใช่แค่ตอนว่าง (heartbeat กันถี่เองทุก 15 วิ และไม่ throw)
+    // 9 ธ.ค. 2569: ตัวค้นเงียบทั้งใบ (ใบละ 1–2 ชม.) เว็บขึ้น Offline และปุ่มอัปเดตโค้ดข้ามตัวที่กำลังค้น
+    void heartbeat();
   }, Math.max(5_000, LEASE_HEARTBEAT_MS));
   timer.unref?.();
   try {

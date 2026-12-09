@@ -190,3 +190,9 @@ test('เป้างาน Scrap: ERP ก่อน แล้วค่อย scr
   assert.equal(snapshotTarget({ scrape_target: 0, qty: null }), null);
   assert.equal(snapshotTarget({}), null);
 });
+
+test('ตัวค้นส่งสถานะเครื่องระหว่างค้นด้วย ไม่เงียบจนเว็บขึ้น Offline', () => {
+  const src = fs.readFileSync(new URL('../workers/runner.js', import.meta.url), 'utf8');
+  const lease = src.slice(src.indexOf('async function runWithLease'), src.indexOf('async function retryOrFail'));
+  assert.match(lease, /setInterval\([\s\S]*renewLease\(job\.id\)[\s\S]*void heartbeat\(\)/);
+});
