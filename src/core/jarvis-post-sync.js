@@ -17,6 +17,30 @@
  */
 const UNCONFIRMED_GRACE_MS = 24 * 3_600_000;
 const NO_GROUP_POSTED = 'ไม่มีกลุ่มที่โพสต์ได้ในรอบนี้';
+/** run_logs ของกลุ่มที่ไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้ (autopost/server/post-background.js BG_FAIL_PREFIX · 11 ธ.ค. 2569) */
+const BG_FAIL_KIND = 'post_bg_failed';
+const BG_FAIL_PREFIX = 'ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้:';
+/** โน้ตใบที่โพสต์ได้บางกลุ่ม บางกลุ่มใส่พื้นหลังไม่ได้ — ขึ้นต้นคำนี้ ใช้รู้ว่าเป็นโน้ตของระบบนี้ เขียนทับได้ */
+const BG_PARTIAL_PREFIX = 'โพสต์ได้ ';
+
+/** เหตุจากข้อความ run_logs: ตัดคำนำหน้าและ "(งาน → กลุ่ม 123)" ท้ายออก */
+export function bgFailWhy(message) {
+  const m = String(message ?? '').replace(/\s+/g, ' ').trim();
+  const body = m.startsWith(BG_FAIL_PREFIX) ? m.slice(BG_FAIL_PREFIX.length) : m;
+  return body.replace(/\s*\(.*→ กลุ่ม \d+\)\s*$/, '').trim().slice(0, 160) || 'ไม่ทราบสาเหตุ';
+}
+
+/**
+ * เหตุที่คอมเมนต์ข้อความเต็มใต้โพสต์ยังไม่ลง ให้คนทีมสรรหาอ่าน (post_logs.caption_comment_error ของตัวโพสต์ · 11 ธ.ค. 2569)
+ * ข้อความเทคนิคไม่ขึ้นโน้ต — อ่านต่อได้ที่ post_logs
+ */
+export function commentFailWhy(error) {
+  const e = String(error ?? '');
+  if (/ยังไม่ขึ้นกลุ่ม|รออนุมัติ/.test(e) && !/ไม่เจอช่องคอมเมนต์/.test(e)) return 'โพสต์รอแอดมินอนุมัติ ระบบจะคอมเมนต์ให้เมื่อโพสต์ขึ้น';
+  if (/ไม่เจอช่องคอมเมนต์/.test(e)) return 'ระบบหาช่องคอมเมนต์ใต้โพสต์ไม่เจอ ระบบจะลองใหม่ในรอบเก็บคอมเมนต์';
+  return 'ระบบคอมเมนต์ไม่สำเร็จ ระบบจะลองใหม่ในรอบเก็บคอมเมนต์';
+}
+
 /** ใบที่ระบบนี้ตีกลับขึ้นต้นด้วยคำนี้เสมอ — ใช้แยกจากใบที่คนใน Jarvis ตีกลับเอง (ห้ามเปลี่ยนคำโดยไม่แก้ตัวตรวจซ้ำ) */
 const AUTO_REJECT_PREFIX = 'ตีกลับ:';
 
@@ -57,7 +81,7 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
     if (clicked > 0 && Date.now() - lastFinishedMs(runs) < UNCONFIRMED_GRACE_MS) continue;
     const attempts = runIds.length
       ? await rowsOf(
-        `SELECT l.group_id, g.name AS group_name, l.level, l.message
+        `SELECT l.group_id, g.name AS group_name, l.level, l.message, l.meta->>'kind' AS kind
            FROM ${AP}.run_logs l
            LEFT JOIN ${AP}.groups g ON g.fb_group_id::text = l.group_id
           WHERE l.run_id = ANY($1::text[]) AND l.group_id IS NOT NULL AND l.level IN ('success', 'warn', 'error')
@@ -112,7 +136,30 @@ export async function planClosedJarvisPostFixes(rowsOf, AP) {
                 AND p.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS links,
             (SELECT count(DISTINCT l.group_id) FROM ${AP}.run_logs l
               WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.level = 'success'
-                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS clicked
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS clicked,
+            -- กลุ่มที่ไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้ และไม่ได้โพสต์สำเร็จในรอบอื่นของใบนี้
+            (SELECT count(DISTINCT l.group_id) FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.meta->>'kind' = '${BG_FAIL_KIND}'
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)
+                AND NOT EXISTS (SELECT 1 FROM ${AP}.run_logs s
+                                 WHERE s.job_id = l.job_id AND s.group_id = l.group_id AND s.level = 'success'
+                                   AND s.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)))::int AS bg_failed,
+            (SELECT l.message FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.meta->>'kind' = '${BG_FAIL_KIND}'
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)
+              ORDER BY l.created_at DESC LIMIT 1) AS bg_message,
+            -- โพสต์ขึ้นแล้ว (มีลิงก์) แต่คอมเมนต์ข้อความเต็ม/ลิงก์สมัครใต้โพสต์ยังไม่ลง (ตัวโพสต์ลองแล้วไม่สำเร็จ)
+            (SELECT count(DISTINCT p.group_id) FROM ${AP}.post_logs p
+              WHERE p.job_id = 'jv-' || lower(o.request_no) AND COALESCE(p.post_link, '') <> ''
+                AND COALESCE(TRIM(p.caption_comment), '') <> '' AND p.caption_commented_at IS NULL
+                AND p.caption_comment_error IS NOT NULL
+                AND p.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS comment_missing,
+            (SELECT p.caption_comment_error FROM ${AP}.post_logs p
+              WHERE p.job_id = 'jv-' || lower(o.request_no) AND COALESCE(p.post_link, '') <> ''
+                AND COALESCE(TRIM(p.caption_comment), '') <> '' AND p.caption_commented_at IS NULL
+                AND p.caption_comment_error IS NOT NULL
+                AND p.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)
+              ORDER BY p.created_at DESC LIMIT 1) AS comment_error
        FROM o`,
     [`${AUTO_REJECT_PREFIX}%`],
   );
@@ -127,7 +174,9 @@ export async function planClosedJarvisPostFixes(rowsOf, AP) {
 
 /**
  * ใบที่ปิดแล้วต้องเปลี่ยนเป็นอะไร (null = ตรงแล้ว / ยังตัดสินไม่ได้)
- * @param {{ status: string, runs: number, active: number, last_finished: string | Date | null, links: number, clicked: number }} row
+ * posted ที่บางกลุ่มใส่พื้นหลังสีไม่ได้ = posted เหมือนเดิม แต่โน้ตบอกจำนวนกลุ่มที่ไม่ได้โพสต์ + เหตุ (11 ธ.ค. 2569)
+ * @param {{ status: string, runs: number, active: number, last_finished: string | Date | null, links: number, clicked: number,
+ *           notes?: string | null, bg_failed?: number, bg_message?: string | null }} row
  */
 export function closedRowFix(row, now = Date.now()) {
   const runs = Number(row.runs) || 0;
@@ -137,13 +186,37 @@ export function closedRowFix(row, now = Date.now()) {
   if (row.status === 'rejected') {
     return links > 0 ? { status: 'posted', note: `ตรวจซ้ำหลังตีกลับ: เจอโพสต์ในกลุ่มภายหลัง ${links} กลุ่ม` } : null;
   }
-  if (row.status !== 'posted' || links > 0 || Number(row.active) > 0) return null;
+  if (row.status !== 'posted' || Number(row.active) > 0) return null;
+  if (links > 0) return postedNoteFix(row, clicked);
   const last = row.last_finished ? new Date(row.last_finished).getTime() : 0;
   if (now - last < UNCONFIRMED_GRACE_MS) return null;
   const why = clicked > 0
     ? `กดโพสต์แล้ว ${clicked} กลุ่ม แต่หาโพสต์ในกลุ่มไม่เจอ (ลิงก์ที่จับได้ก่อนหน้าตรวจแล้วไม่ใช่โพสต์ของใบนี้)`
     : NO_GROUP_POSTED;
   return { status: 'rejected', note: `${AUTO_REJECT_PREFIX} ตรวจซ้ำแล้วไม่มีลิงก์โพสต์ของใบนี้สักกลุ่ม · ${why}` };
+}
+
+/**
+ * โน้ตของใบที่โพสต์ได้ แต่มีบางอย่างไม่ครบ (11 ธ.ค. 2569):
+ * - บางกลุ่มไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้
+ * - โพสต์ขึ้นแล้วแต่คอมเมนต์ข้อความเต็ม/ลิงก์สมัครใต้โพสต์ยังไม่ลง (คนเห็นแค่รูปหรือข้อความสั้น)
+ * ภายหลังแก้ได้ครบ (คอมเมนต์ลงในรอบเก็บคอมเมนต์) = เขียน "โพสต์ได้ X กลุ่ม" ทับโน้ตเดิมของตัวนี้
+ * ไม่ทับโน้ตที่ไม่ใช่ของตัวนี้ (เช่น phone-box / ตรวจซ้ำหลังตีกลับ)
+ */
+function postedNoteFix(row, clicked) {
+  const bgFailed = Number(row.bg_failed) || 0;
+  const commentMissing = Number(row.comment_missing) || 0;
+  const parts = [];
+  if (bgFailed) parts.push(`ไม่ได้โพสต์ ${bgFailed} กลุ่ม ใส่พื้นหลังสีไม่ได้: ${bgFailWhy(row.bg_message)}`);
+  if (commentMissing) {
+    parts.push(`โพสต์ขึ้นแล้ว ${commentMissing} กลุ่ม แต่ยังไม่มีคอมเมนต์ข้อความเต็มและลิงก์สมัครใต้โพสต์: ${commentFailWhy(row.comment_error)}`);
+  }
+  const current = String(row.notes ?? '').trim();
+  const ours = current.startsWith(BG_PARTIAL_PREFIX);
+  if (!parts.length && !ours) return null;
+  if (current && !ours) return null;
+  const note = [`${BG_PARTIAL_PREFIX}${clicked} กลุ่ม`, ...parts].join(' · ');
+  return current === note ? null : { status: 'posted', note };
 }
 
 function jobIdOf(requestNo) {
@@ -211,10 +284,17 @@ export function postRoundFailureReason(latestRun, attempts) {
   const failed = new Map();
   for (const a of attempts) {
     if (a.level === 'success' || !a.group_id || failed.has(a.group_id)) continue;
+    const bg = a.kind === BG_FAIL_KIND;
     failed.set(a.group_id, {
       name: a.group_name || a.group_id,
-      msg: String(a.message ?? 'โพสต์ไม่สำเร็จ').replace(/\s+/g, ' ').slice(0, 160),
+      bg,
+      msg: bg ? `${BG_FAIL_PREFIX} ${bgFailWhy(a.message)}` : String(a.message ?? 'โพสต์ไม่สำเร็จ').replace(/\s+/g, ' ').slice(0, 160),
     });
+  }
+  // ทุกกลุ่มไม่ได้โพสต์เพราะพื้นหลังสี = บอกเหตุตรง ๆ ประโยคเดียว (คำเดียวกับ run_logs)
+  const all = [...failed.values()];
+  if (all.length && all.every((f) => f.bg) && !parts.length) {
+    return `${all[0].msg}${all.length > 1 ? ` (ทั้ง ${all.length} กลุ่ม)` : ''}`;
   }
   if (failed.size) {
     const lines = [...failed.values()].slice(0, 3).map((f) => `${f.name}: ${f.msg}`);

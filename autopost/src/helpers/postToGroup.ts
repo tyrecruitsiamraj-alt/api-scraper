@@ -10,6 +10,16 @@ const captionComment = require('../../server/caption-comment') as {
   latestCaptionPost: (db: unknown, m: { userId?: string; groupId: string; jobId?: string | null }) => Promise<{ id: string; post_link: string | null; post_status: string | null } | null>;
   markCaptionComment: (db: unknown, where: { postLogId?: string }, r: { posted: boolean; note: string | null }) => Promise<void>;
 };
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const postBackground = require('../../server/post-background') as {
+  BG_FAIL_PREFIX: string;
+  BG_PICK_FAILED: string;
+  BG_TOGGLE_RE: RegExp;
+  BG_SWATCH_RE: RegExp;
+  backgroundBlockReason: (o: { bg: number | null | undefined; imageAttached: boolean; text: string }) => string | null;
+  pickBackgroundSwatch: (labels: string[], n: number) => number;
+  describeLabels: (labels: string[], max?: number) => string;
+};
 import {
   humanBrowsePage,
   humanClick,
@@ -54,6 +64,10 @@ export interface PostToGroupOptions {
   membership?: { state: MembershipState; message: string | null; visitor?: boolean };
   /** Facebook ไม่รับโพสต์หลังกดปุ่ม — ข้อความที่ Facebook แสดง (postAll ใช้เขียน log) */
   postError?: string;
+  /** ไม่ได้กดโพสต์เพราะทำตามใบสั่งไม่ได้ (เช่น ใส่พื้นหลังสีไม่ได้) — เหตุ ไม่ใช่ Facebook ไม่รับ ไม่นับว่าบัญชีโดนจำกัด */
+  skipReason?: string;
+  /** รายละเอียดเทคนิคของ skipReason (ชื่อปุ่มที่เห็น ฯลฯ) — เก็บใน run_logs.meta ไม่ขึ้นโน้ตใบ */
+  skipDetail?: string;
   /** บัญชีทดลอง "โพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชัน" (server/caption-comment.js) */
   captionToComment?: boolean;
   /**
@@ -350,28 +364,83 @@ async function dismissPostComposerOverlays(page: Page, userLabel: string): Promi
   }
 }
 
+/** ชื่อ (aria-label) ของทุกชิ้นที่มีชื่อในหน้าสร้างโพสต์ ตามลำดับบนจอ — ชิ้นที่มองไม่เห็นเป็น '' (ลำดับตรงกับ locator('[aria-label]').nth) */
+async function composerLabels(dialog: Locator): Promise<string[]> {
+  return dialog
+    .evaluate((root) =>
+      Array.from(root.querySelectorAll('[aria-label]')).map((el) => {
+        const r = (el as HTMLElement).getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? el.getAttribute('aria-label') || '' : '';
+      })
+    )
+    .catch(() => [] as string[]);
+}
+
+/** สี/พื้นของกล่องข้อความและกรอบรอบ ๆ — เทียบก่อน/หลังกดสี เพื่อรู้ว่าพื้นหลังขึ้นจริง */
+async function composerLook(dialog: Locator): Promise<string> {
+  return dialog
+    .evaluate((root) => {
+      const box = root.querySelector('[contenteditable="true"][role="textbox"]') || root.querySelector('[contenteditable="true"]');
+      if (!box) return '';
+      const parts: string[] = [];
+      let el: Element | null = box;
+      for (let i = 0; el && el !== root && i < 10; i++, el = el.parentElement) {
+        const cs = getComputedStyle(el);
+        parts.push(`${cs.backgroundImage}|${cs.backgroundColor}|${cs.color}`);
+      }
+      return parts.join('~');
+    })
+    .catch(() => '');
+}
+
 /**
  * ใส่พื้นหลังสีให้โพสต์ข้อความสั้น (ใบสั่ง Jarvis · 9 ธ.ค. 2569 เจ้าของส่งคลิป: ข้อความไม่เกิน 130 ตัวบนพื้นแดง ข้อมูลเต็มไปคอมเมนต์)
- * กดปุ่ม "แสดงตัวเลือกพื้นหลัง" แล้วกดพื้นหลังลำดับที่ n — ปุ่มสีชื่อลงท้าย "พื้นหลัง n" (ไทย) / "background n" (อังกฤษ)
- * ใส่ไม่ได้ (ข้อความยาวเกิน · Facebook ไม่มีปุ่มนี้) = โพสต์ข้อความไม่มีพื้นหลัง แล้วคืนเหตุไว้ลง log
+ * เปิดแถบพื้นหลัง → กดสีลำดับ n → เช็กว่ากล่องข้อความเปลี่ยนสีจริง
+ * คืนเหตุเมื่อใส่ไม่ได้ (คนเรียกต้องไม่กดโพสต์) พร้อมชื่อปุ่มที่เห็นจริง ใช้แก้ตัวเลือกปุ่มครั้งถัดไป
+ * 11 ธ.ค. 2569: รุ่นแรกหาปุ่มจากชื่อที่เดาไว้ หาไม่เจอแล้วโพสต์ข้อความเปล่า (PEO6911004 เลือกแดง ขึ้นเป็นข้อความธรรมดา)
  */
 async function applyPostBackground(page: Page, dialog: Locator, n: number, userLabel: string): Promise<string | null> {
-  const swatchOf = () =>
-    dialog.locator(`[role="button"][aria-label$="พื้นหลัง ${n}"], [role="button"][aria-label$="background ${n}" i]`).first();
-  if (!(await swatchOf().isVisible().catch(() => false))) {
-    const show = dialog
-      .locator('[aria-label="แสดงตัวเลือกพื้นหลัง"], [aria-label="Show background options"], [aria-label="Show Background Options"]')
-      .first();
-    if (!(await show.isVisible().catch(() => false))) return 'ไม่เจอปุ่มพื้นหลังในหน้าสร้างโพสต์';
-    await humanClick(page, show);
-    await humanPause(page, 500, 1000);
+  const before = await composerLook(dialog);
+  let labels = await composerLabels(dialog);
+  let idx = postBackground.pickBackgroundSwatch(labels, n);
+  if (idx < 0) {
+    const toggle = labels.findIndex((l) => postBackground.BG_TOGGLE_RE.test(l) && !/ซ่อน|hide/i.test(l));
+    if (toggle < 0) return `ไม่เจอปุ่มเปิดพื้นหลังในหน้าสร้างโพสต์ (ปุ่มที่เห็น: ${postBackground.describeLabels(labels)})`;
+    await humanClick(page, dialog.locator('[aria-label]').nth(toggle));
+    await humanPause(page, 700, 1300);
+    labels = await composerLabels(dialog);
+    idx = postBackground.pickBackgroundSwatch(labels, n);
   }
-  const swatch = swatchOf();
-  if (!(await swatch.isVisible().catch(() => false))) return `ไม่เจอพื้นหลังลำดับ ${n}`;
-  await humanClick(page, swatch);
-  await humanPause(page, 600, 1200);
-  console.log(`🎨 [${userLabel}] ใส่พื้นหลังลำดับ ${n} แล้ว`);
+  if (idx < 0) {
+    const bgLike = labels.filter((l) => postBackground.BG_SWATCH_RE.test(l));
+    return `ไม่เจอพื้นหลังลำดับ ${n} (ปุ่มที่เห็น: ${postBackground.describeLabels(bgLike.length ? bgLike : labels)})`;
+  }
+  const chosen = labels[idx];
+  await humanClick(page, dialog.locator('[aria-label]').nth(idx));
+  await humanPause(page, 800, 1400);
+  const after = await composerLook(dialog);
+  if (!after || after === before) return `กดพื้นหลังลำดับ ${n} ("${chosen}") แล้ว กล่องข้อความไม่เปลี่ยนสี`;
+  console.log(`🎨 [${userLabel}] ใส่พื้นหลังลำดับ ${n} แล้ว ("${chosen}")`);
   return null;
+}
+
+/** ปิดหน้าสร้างโพสต์โดยไม่โพสต์ — Facebook ถามยืนยันทิ้งโพสต์ที่พิมพ์ไว้ ให้กดทิ้ง */
+async function discardComposer(page: Page, dialog: Locator, userLabel: string): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    if (!(await dialog.isVisible().catch(() => false))) break;
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.waitForTimeout(600);
+    const discard = page
+      .locator('[role="dialog"] [role="button"], [role="alertdialog"] [role="button"]')
+      .filter({ hasText: /^\s*(ทิ้ง|ละทิ้ง|ทิ้งโพสต์|Discard|Discard post|Leave|ออก)\s*$/i })
+      .first();
+    if (await discard.isVisible().catch(() => false)) {
+      await humanClick(page, discard).catch(() => {});
+      await page.waitForTimeout(700);
+    }
+  }
+  if (await dialog.isVisible().catch(() => false)) console.log(`⚠️ [${userLabel}] ปิดหน้าสร้างโพสต์ไม่สนิท — ไม่ได้กดโพสต์`);
+  await dismissPostComposerOverlays(page, userLabel);
 }
 
 /**
@@ -456,7 +525,16 @@ async function commentCaptionRightAway(
     await page.goto(row.post_link, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(3500);
     await dismissCommonFacebookPopups(page);
-    const r = await commentCaptionOnPost(page, commentText, userLabel);
+    let r = await commentCaptionOnPost(page, commentText, userLabel);
+    // ยังไม่ได้กดส่ง (หาช่องไม่เจอ/หน้าโหลดไม่ครบ) = เปิดโพสต์ใหม่แล้วลองอีกครั้ง · กดส่งไปแล้วห้ามลองซ้ำ (กันคอมเมนต์ซ้ำ)
+    if (!r.posted) {
+      console.log(`🔁 [${userLabel}] คอมเมนต์แคปชันไม่สำเร็จ (${r.note}) — เปิดโพสต์ใหม่แล้วลองอีกครั้ง`);
+      await humanPause(page, 3000, 6000);
+      await page.goto(row.post_link, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.waitForTimeout(5000);
+      await dismissCommonFacebookPopups(page);
+      r = await commentCaptionOnPost(page, commentText, userLabel);
+    }
     await captionComment.markCaptionComment(db, { postLogId: row.id }, r);
     return { mode, commented: r.posted, note: r.note };
   } catch (e) {
@@ -722,9 +800,28 @@ export async function postToGroup(
     }
 
     // พื้นหลังสี — ข้อความสั้นที่ไม่มีรูปเท่านั้น (Facebook ใส่พื้นหลังกับรูปไม่ได้ และรับข้อความไม่เกิน 130 ตัว)
-    if (postItem.post_bg && !imageAttached && fullCaption.trim() && fullCaption.trim().length <= 130) {
-      const bgIssue = await applyPostBackground(page, composerDialog, postItem.post_bg, userLabel).catch((e) => String(e?.message || e));
-      if (bgIssue) console.log(`⚠️ [${userLabel}] ใส่พื้นหลังไม่ได้ (${bgIssue}) — โพสต์ข้อความไม่มีพื้นหลัง`);
+    // ใบสั่งเลือกสีไว้แต่ใส่ไม่ได้ = ไม่กดโพสต์ ส่งเหตุกลับ (Jarvis 11 ธ.ค. 2569 "อย่าโพสต์เป็นข้อความเปล่าเงียบ ๆ")
+    if (postItem.post_bg) {
+      // blocked = เหตุที่คนอ่านเข้าใจได้เลย · กดเลือกสีไม่สำเร็จ = เหตุกลาง ๆ ให้คน ส่วนชื่อปุ่มที่เห็นเก็บใน skipDetail
+      const blocked = postBackground.backgroundBlockReason({ bg: postItem.post_bg, imageAttached, text: fullCaption });
+      const bgIssue =
+        blocked ??
+        (await applyPostBackground(page, composerDialog, postItem.post_bg, userLabel).catch((e) => `ใส่พื้นหลังไม่สำเร็จ: ${String(e?.message || e).slice(0, 160)}`));
+      if (bgIssue) {
+        options.skipReason = `${postBackground.BG_FAIL_PREFIX} ${blocked ?? postBackground.BG_PICK_FAILED}`;
+        options.skipDetail = bgIssue;
+        console.log(`❌ [${userLabel}] ${options.skipReason} (${bgIssue})`);
+        await capturePostFailureArtifacts({
+          page,
+          userLabel,
+          groupId: gID,
+          reason: `post_bg_failed:${bgIssue.slice(0, 120)}`,
+          jobId: options.jobId,
+          assignmentId: options.assignmentId,
+        });
+        await discardComposer(page, composerDialog, userLabel);
+        return false;
+      }
     }
 
     const postBtn = composerDialog.locator(POST_BTN_IN_DIALOG_SEL).last();

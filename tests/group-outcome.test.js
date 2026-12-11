@@ -65,3 +65,13 @@ test('Facebook ไม่รับโพสต์ เก็บข้อควา�
   const r = classifyGroupOutcome({ level: 'warn', group_id: '1', kind: 'post_rejected', fb_message: 'โพสต์ของคุณขัดต่อมาตรฐานชุมชน' });
   assert.deepEqual([r.state, r.detail], ['rejected', 'โพสต์ของคุณขัดต่อมาตรฐานชุมชน']);
 });
+
+test('ไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้ = ครั้งก่อนไม่สำเร็จ ยังแนะนำกลุ่มได้ และบอกเหตุ', () => {
+  const r = classifyGroupOutcome({
+    level: 'warn', kind: 'post_bg_failed', group_id: '1326046197459358',
+    message: 'ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ (พนักงานขับรถ (ด่วน) · PEO0000000 → กลุ่ม 1326046197459358)',
+  });
+  assert.equal(r.state, 'failed');
+  assert.equal(GROUP_STATE[r.state].recommended, true);
+  assert.equal(r.detail, 'ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ');
+});

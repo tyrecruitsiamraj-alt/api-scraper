@@ -423,6 +423,8 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
       let captionResult: { mode: 'image_only' | 'short_text'; commented: boolean; note: string | null } | undefined;
       let membership: { state: string; message: string | null; visitor?: boolean } | undefined;
       let postError: string | undefined;
+      let skipReason: string | undefined;
+      let skipDetail: string | undefined;
       const maxAttempts = 2;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const pageReady = await ensureActivePageForUser(user);
@@ -448,6 +450,8 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         captionResult = postOpts.captionComment ?? captionResult;
         membership = postOpts.membership ?? membership;
         postError = postOpts.postError;
+        skipReason = postOpts.skipReason;
+        skipDetail = postOpts.skipDetail;
         if (membership?.state === 'joined') {
           await runLog({
             level: 'info',
@@ -462,6 +466,8 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         if (posted) break;
         // Facebook ตอบกลับมาแล้วว่าไม่รับ — โพสต์ซ้ำทันทีมีแต่จะโดนหนักขึ้น
         if (postError) break;
+        // ทำตามใบสั่งไม่ได้ (เช่น ใส่พื้นหลังสีไม่ได้) — ลองซ้ำก็เจอหน้าเดิม
+        if (skipReason) break;
         // ยังไม่ได้เป็นสมาชิก (รออนุมัติ/ต้องตอบคำถาม/ครบโควต้า) — ลองซ้ำไม่ช่วย
         if (membership && membership.state !== 'member' && membership.state !== 'joined') break;
         if (!activePage.isClosed()) break;
@@ -488,6 +494,19 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
           group_id: gID,
           ...(captionResult ? { meta: { kind: 'caption_in_comment', commented: captionResult.commented, note: captionResult.note } } : {}),
         });
+      } else if (skipReason) {
+        // ไม่ได้กดโพสต์เพราะทำตามใบสั่งไม่ได้ ไม่ใช่ Facebook ไม่รับ — ไม่นับ circuit breaker ไม่พักบัญชี (11 ธ.ค. 2569)
+        await runLog({
+          level: 'warn',
+          message: `${skipReason} (${job.title} → กลุ่ม ${gID})`,
+          meta: { kind: 'post_bg_failed', detail: skipDetail ?? null },
+          assignment_id: item.assignment_id,
+          user_id: user.id,
+          job_id: item.job_id,
+          group_id: gID,
+        });
+        await activePage.waitForTimeout((30 + Math.floor(Math.random() * 31)) * 1000);
+        continue;
       } else {
         // ข้ามเพราะยังไม่ได้เป็นสมาชิก ไม่ใช่สัญญาณบัญชีโดนจำกัด — ไม่นับ circuit breaker
         const membershipSkip = Boolean(membership && membership.state !== 'member' && membership.state !== 'joined');

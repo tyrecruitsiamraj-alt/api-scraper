@@ -68,5 +68,9 @@ export function classifyGroupOutcome(row) {
     if (MEMBERSHIP_QUESTIONS.test(row.fb_message ?? '')) return { state: 'questions', detail: null, url: groupUrl };
     return { state: 'rejected', detail: row.fb_message ?? null, url: groupUrl };
   }
+  // ไม่ได้โพสต์เพราะใส่พื้นหลังสีตามใบสั่งไม่ได้ (11 ธ.ค. 2569) — เรื่องของตัวโพสต์ ไม่ใช่กลุ่ม ยังแนะนำกลุ่มนี้ได้ บอกเหตุไว้
+  if (row.kind === 'post_bg_failed') {
+    return { state: 'failed', detail: String(row.message ?? '').replace(/\s*\(.*→ กลุ่ม \d+\)\s*$/, '').trim() || null, url: groupUrl };
+  }
   return { state: 'failed', detail: null, url: groupUrl };
 }

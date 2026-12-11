@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closedRowFix, postRoundFailureReason, syncJarvisPostOrders } from '../src/core/jarvis-post-sync.js';
+import { closedRowFix, commentFailWhy, postRoundFailureReason, syncJarvisPostOrders } from '../src/core/jarvis-post-sync.js';
 
 test('เหตุตีกลับ: รอบหมดเวลาก่อนถึงกลุ่มแรก เขียนเป็นภาษาคน', () => {
   const reason = postRoundFailureReason({ status: 'failed', error: 'WORKER_POST_JOB_MAX_MS exceeded (9780000ms) — killed' }, []);
@@ -212,4 +212,64 @@ test('ตั้งเวลารอล็อกก่อนอ่าน แล�
     "SET LOCAL lock_timeout = '3s'", "SET LOCAL statement_timeout = '60s'",
     'read-open', 'read-runs', 'read-evidence', 'read-closed', 'UPDATE', 'UPDATE',
   ]);
+});
+
+// พื้นหลังสี (11 ธ.ค. 2569 เจ้าของ "ให้เหตุผลขึ้นในโน้ตใบ Jarvis ด้วย") — คำเดียวกับ run_logs ไม่มีชื่อปุ่ม
+const BG_MSG = 'ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ (พนักงานขับรถ · PEO0000000 → กลุ่ม 1000000000000001)';
+
+test('ทุกกลุ่มไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้ → เหตุประโยคเดียว คำเดียวกับ run_logs', () => {
+  const attempts = [
+    { group_id: '1000000000000001', group_name: 'กลุ่มหางาน ก', level: 'warn', kind: 'post_bg_failed', message: BG_MSG },
+    { group_id: '1000000000000002', group_name: 'กลุ่มหางาน ข', level: 'warn', kind: 'post_bg_failed', message: BG_MSG.replace('0001)', '0002)') },
+  ];
+  assert.equal(
+    postRoundFailureReason({ status: 'done', error: null }, attempts),
+    'ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ (ทั้ง 2 กลุ่ม)',
+  );
+  assert.equal(
+    postRoundFailureReason({ status: 'done', error: null }, attempts.slice(0, 1)),
+    'ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ',
+  );
+});
+
+test('บางกลุ่มพื้นหลังสี บางกลุ่มเหตุอื่น → ไล่ทีละกลุ่มแบบเดิม ตัดท้ายชื่องาน/เลขกลุ่มออก', () => {
+  const r = postRoundFailureReason({ status: 'done', error: null }, [
+    { group_id: '1000000000000001', group_name: 'กลุ่มหางาน ก', level: 'warn', kind: 'post_bg_failed', message: BG_MSG },
+    { group_id: '1000000000000002', group_name: 'กลุ่มหางาน ข', level: 'warn', kind: null, message: 'โพสต์ไม่สำเร็จ' },
+  ]);
+  assert.match(r, /^ไม่สำเร็จ 2 กลุ่ม · กลุ่มหางาน ก: ไม่ได้โพสต์ ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ · กลุ่มหางาน ข: โพสต์ไม่สำเร็จ$/);
+  assert.doesNotMatch(r, /→ กลุ่ม/);
+});
+
+test('ใบ posted ที่บางกลุ่มใส่พื้นหลังไม่ได้ → posted เหมือนเดิม โน้ตบอกจำนวนกลุ่ม + เหตุ', () => {
+  const row = { status: 'posted', runs: 1, active: 0, last_finished: new Date().toISOString(), links: 2, clicked: 2, notes: null, bg_failed: 1, bg_message: BG_MSG };
+  assert.deepEqual(closedRowFix(row), {
+    status: 'posted',
+    note: 'โพสต์ได้ 2 กลุ่ม · ไม่ได้โพสต์ 1 กลุ่ม ใส่พื้นหลังสีไม่ได้: ระบบกดเลือกพื้นหลังสีใน Facebook ไม่สำเร็จ',
+  });
+  // เขียนแล้วไม่เขียนซ้ำ · ยังมีรอบค้าง = รอให้ครบก่อน · ไม่ทับโน้ตของระบบอื่น · ไม่มีกลุ่มพื้นหลังล้ม = ไม่แตะ
+  assert.equal(closedRowFix({ ...row, notes: closedRowFix(row).note }), null);
+  assert.equal(closedRowFix({ ...row, active: 1 }), null);
+  assert.equal(closedRowFix({ ...row, notes: 'ส่ง phone-box (ทดสอบ) 1/1 กลุ่ม' }), null);
+  assert.equal(closedRowFix({ ...row, bg_failed: 0 }), null);
+  assert.deepEqual(closedRowFix({ ...row, notes: 'โพสต์ได้ 1 กลุ่ม · ไม่ได้โพสต์ 2 กลุ่ม ใส่พื้นหลังสีไม่ได้: เดิม' }).status, 'posted');
+});
+
+// คอมเมนต์ข้อความเต็มใต้โพสต์ไม่ลง (11 ธ.ค. 2569 OPL6905114: คนเห็นแค่รูป ไม่มีลิงก์สมัคร)
+test('ใบ posted ที่โพสต์ขึ้นแต่คอมเมนต์ไม่ลง → โน้ตบอกว่าไม่มีข้อความเต็มและลิงก์สมัคร · คอมเมนต์ลงทีหลังแล้วโน้ตกลับเป็นปกติ', () => {
+  const row = {
+    status: 'posted', runs: 1, active: 0, last_finished: new Date().toISOString(), links: 3, clicked: 3, notes: null,
+    bg_failed: 0, comment_missing: 1, comment_error: 'ไม่เจอช่องคอมเมนต์ใต้โพสต์ (โพสต์อาจยังรออนุมัติ หรือกลุ่มปิดคอมเมนต์)',
+  };
+  const fix = closedRowFix(row);
+  assert.equal(fix.status, 'posted');
+  assert.equal(fix.note, 'โพสต์ได้ 3 กลุ่ม · โพสต์ขึ้นแล้ว 1 กลุ่ม แต่ยังไม่มีคอมเมนต์ข้อความเต็มและลิงก์สมัครใต้โพสต์: ระบบหาช่องคอมเมนต์ใต้โพสต์ไม่เจอ ระบบจะลองใหม่ในรอบเก็บคอมเมนต์');
+  assert.deepEqual(closedRowFix({ ...row, notes: fix.note, comment_missing: 0 }), { status: 'posted', note: 'โพสต์ได้ 3 กลุ่ม' });
+  assert.equal(closedRowFix({ ...row, notes: 'โพสต์ได้ 3 กลุ่ม', comment_missing: 0 }), null);
+  assert.equal(closedRowFix({ ...row, comment_missing: 0 }), null);
+});
+
+test('เหตุคอมเมนต์ไม่ลงเป็นภาษาคน ไม่มีข้อความเทคนิค', () => {
+  assert.equal(commentFailWhy('โพสต์ยังไม่ขึ้นกลุ่ม — คอมเมนต์แคปชันในรอบเก็บคอมเมนต์'), 'โพสต์รอแอดมินอนุมัติ ระบบจะคอมเมนต์ให้เมื่อโพสต์ขึ้น');
+  assert.equal(commentFailWhy('คอมเมนต์แคปชันไม่สำเร็จ: locator.click: Timeout 5000ms exceeded'), 'ระบบคอมเมนต์ไม่สำเร็จ ระบบจะลองใหม่ในรอบเก็บคอมเมนต์');
 });
