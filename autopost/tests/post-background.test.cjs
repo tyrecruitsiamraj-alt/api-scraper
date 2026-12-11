@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { backgroundBlockReason, pickBackgroundSwatch, describeLabels } = require('../server/post-background');
+const { backgroundBlockReason, pickBackgroundSwatch, describeLabels, BG_TOGGLE_RE } = require('../server/post-background');
 
 // 11 ธ.ค. 2569: ใบ PEO6911004 เลือกพื้นแดง (2) แต่โพสต์ขึ้นเป็นข้อความเปล่า — ห้ามโพสต์เปล่าเงียบ ๆ
 
@@ -42,16 +42,19 @@ test('ชื่อปุ่มที่ส่งกลับพร้อมเ�
 
 test('ตัวโพสต์: ใส่พื้นหลังไม่ได้ = ปิดหน้าโพสต์และคืน false ก่อนถึงปุ่มโพสต์ ไม่โพสต์ข้อความเปล่า', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/helpers/postToGroup.ts'), 'utf8');
-  const start = src.indexOf('if (postItem.post_bg) {');
+  const start = src.indexOf('const skipForBackground = async');
   const postBtn = src.indexOf('const postBtn = composerDialog.locator(POST_BTN_IN_DIALOG_SEL)');
   assert.ok(start > 0 && postBtn > start);
+  const helper = src.slice(start, src.indexOf('let bgPlainLook', start));
+  assert.match(helper, /options\.skipReason = /);
+  assert.match(helper, /discardComposer\(/);
+  assert.match(helper, /return false;/);
   const block = src.slice(start, postBtn);
-  assert.match(block, /options\.skipReason = /);
-  assert.match(block, /discardComposer\(/);
-  assert.match(block, /return false;/);
+  // ทุกทางที่ใส่สีไม่ได้ (ถูกกัน · กดไม่ได้ · สีหลุดหลังวาง) ออกผ่าน skipForBackground
+  assert.equal((block.match(/return await skipForBackground\(/g) || []).length, 3);
   assert.doesNotMatch(block, /โพสต์ข้อความไม่มีพื้นหลัง/);
   // เช็กว่าสีขึ้นจริงก่อนไปต่อ
-  assert.match(src, /after === before\) return `กดพื้นหลังลำดับ/);
+  assert.match(src, /after === before\) return fail\(`กดพื้นหลังลำดับ/);
 });
 
 test('รอบโพสต์: ไม่ได้โพสต์เพราะพื้นหลัง จดเหตุ ไม่นับว่าบัญชีโดนจำกัด', () => {
@@ -82,4 +85,26 @@ test('คอมเมนต์ทันทีหลังโพสต์: ยั
   const fn = src.slice(src.indexOf('async function commentCaptionRightAway'), src.indexOf('export async function postToGroup'));
   assert.match(fn, /if \(!r\.posted\) \{[\s\S]*page\.goto\(row\.post_link[\s\S]*r = await commentCaptionOnPost/);
   assert.equal((fn.match(/commentCaptionOnPost\(/g) || []).length, 2);
+});
+
+// 11 ธ.ค. 2569 ลองจริงครั้งแรก (OPL6910100): ช่องว่างมีปุ่ม "แสดงตัวเลือกพื้นหลัง" แต่หลังวางข้อความ 4 บรรทัดปุ่มหาย
+test('เลือกพื้นหลังตอนช่องยังว่าง ก่อนวางข้อความ แล้วเช็กว่าสีไม่หลุดหลังวาง', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/helpers/postToGroup.ts'), 'utf8');
+  const fn = src.slice(src.indexOf('export async function postToGroup'));
+  const apply = fn.indexOf('await applyPostBackground(');
+  const paste = fn.indexOf('await pasteCaption(');
+  const recheck = fn.indexOf('วางข้อความแล้วพื้นหลังหลุด');
+  const postBtn = fn.indexOf('POST_BTN_IN_DIALOG_SEL');
+  assert.ok(apply > 0 && paste > 0 && apply < paste, 'ต้องเลือกพื้นหลังก่อนวางข้อความ');
+  assert.ok(recheck > paste && recheck < postBtn, 'ต้องเช็กพื้นหลังอีกครั้งหลังวางข้อความ ก่อนหาปุ่มโพสต์');
+});
+
+test('ชื่อปุ่มสีจริงจากหน้าสร้างโพสต์ (11 ธ.ค. 2569) เลือกได้ตรงลำดับ', () => {
+  const labels = ['สร้างโพสต์', 'สร้างโพสต์สาธารณะ...', 'ซ่อนตัวเลือกพื้นหลัง', 'เลือกพื้นหลัง', 'ไม่มีพื้นหลัง',
+    'สีม่วงทึบ พื้นหลัง 1', 'สีแดงทึบ พื้นหลัง 2', 'สีดำทึบ พื้นหลัง 3', 'ไล่สีแดงฟ้า พื้นหลัง 4',
+    'ไล่ระดับสี, ม่วงอมแดง พื้นหลัง 5', 'ไล่ระดับสีเหลือง ส้ม และชมพู พื้นหลัง 6', 'ไล่ระดับสี, สีเทาดำ พื้นหลัง 7',
+    'รูปทรงเรขาคณิตหลากสีสันบนพื้นหลังสีม่วงเข้ม พื้นหลัง 8', 'ตัวเลือกพื้นหลัง', 'อีโมจิ'];
+  for (let n = 1; n <= 7; n++) assert.match(labels[pickBackgroundSwatch(labels, n)], new RegExp(`พื้นหลัง ${n}$`));
+  // ปุ่มเปิดแถบตอนช่องว่าง
+  assert.ok(BG_TOGGLE_RE.test('แสดงตัวเลือกพื้นหลัง'));
 });

@@ -399,13 +399,19 @@ async function composerLook(dialog: Locator): Promise<string> {
  * คืนเหตุเมื่อใส่ไม่ได้ (คนเรียกต้องไม่กดโพสต์) พร้อมชื่อปุ่มที่เห็นจริง ใช้แก้ตัวเลือกปุ่มครั้งถัดไป
  * 11 ธ.ค. 2569: รุ่นแรกหาปุ่มจากชื่อที่เดาไว้ หาไม่เจอแล้วโพสต์ข้อความเปล่า (PEO6911004 เลือกแดง ขึ้นเป็นข้อความธรรมดา)
  */
-async function applyPostBackground(page: Page, dialog: Locator, n: number, userLabel: string): Promise<string | null> {
+async function applyPostBackground(
+  page: Page,
+  dialog: Locator,
+  n: number,
+  userLabel: string
+): Promise<{ issue: string | null; plainLook: string | null }> {
   const before = await composerLook(dialog);
+  const fail = (issue: string) => ({ issue, plainLook: before });
   let labels = await composerLabels(dialog);
   let idx = postBackground.pickBackgroundSwatch(labels, n);
   if (idx < 0) {
     const toggle = labels.findIndex((l) => postBackground.BG_TOGGLE_RE.test(l) && !/ซ่อน|hide/i.test(l));
-    if (toggle < 0) return `ไม่เจอปุ่มเปิดพื้นหลังในหน้าสร้างโพสต์ (ปุ่มที่เห็น: ${postBackground.describeLabels(labels)})`;
+    if (toggle < 0) return fail(`ไม่เจอปุ่มเปิดพื้นหลังในหน้าสร้างโพสต์ (ปุ่มที่เห็น: ${postBackground.describeLabels(labels)})`);
     await humanClick(page, dialog.locator('[aria-label]').nth(toggle));
     await humanPause(page, 700, 1300);
     labels = await composerLabels(dialog);
@@ -413,15 +419,15 @@ async function applyPostBackground(page: Page, dialog: Locator, n: number, userL
   }
   if (idx < 0) {
     const bgLike = labels.filter((l) => postBackground.BG_SWATCH_RE.test(l));
-    return `ไม่เจอพื้นหลังลำดับ ${n} (ปุ่มที่เห็น: ${postBackground.describeLabels(bgLike.length ? bgLike : labels)})`;
+    return fail(`ไม่เจอพื้นหลังลำดับ ${n} (ปุ่มที่เห็น: ${postBackground.describeLabels(bgLike.length ? bgLike : labels)})`);
   }
   const chosen = labels[idx];
   await humanClick(page, dialog.locator('[aria-label]').nth(idx));
   await humanPause(page, 800, 1400);
   const after = await composerLook(dialog);
-  if (!after || after === before) return `กดพื้นหลังลำดับ ${n} ("${chosen}") แล้ว กล่องข้อความไม่เปลี่ยนสี`;
+  if (!after || after === before) return fail(`กดพื้นหลังลำดับ ${n} ("${chosen}") แล้ว กล่องข้อความไม่เปลี่ยนสี`);
   console.log(`🎨 [${userLabel}] ใส่พื้นหลังลำดับ ${n} แล้ว ("${chosen}")`);
-  return null;
+  return { issue: null, plainLook: before };
 }
 
 /** ปิดหน้าสร้างโพสต์โดยไม่โพสต์ — Facebook ถามยืนยันทิ้งโพสต์ที่พิมพ์ไว้ ให้กดทิ้ง */
@@ -754,6 +760,39 @@ export async function postToGroup(
       console.log(`📝 [${userLabel}] ${imageAttached ? 'งานนี้ไม่มีแคปชัน' : 'แนบรูปไม่สำเร็จ'} — โพสต์แบบมีแคปชันตามเดิม`);
     }
 
+    // พื้นหลังสี — ข้อความสั้นที่ไม่มีรูปเท่านั้น (Facebook ใส่พื้นหลังกับรูปไม่ได้ และรับข้อความไม่เกิน 130 ตัว)
+    // ใบสั่งเลือกสีไว้แต่ใส่ไม่ได้ = ไม่กดโพสต์ ส่งเหตุกลับ (Jarvis 11 ธ.ค. 2569 "อย่าโพสต์เป็นข้อความเปล่าเงียบ ๆ")
+    // เลือกสีตอนช่องยังว่าง: 11 ธ.ค. 2569 ดูหน้าจริง ช่องว่างมีปุ่ม "แสดงตัวเลือกพื้นหลัง" + สี 1–8
+    // แต่หลังวางข้อความหลายบรรทัด Facebook ซ่อนปุ่มนี้ (OPL6910100 หาปุ่มไม่เจอ)
+    const skipForBackground = async (blocked: string | null, issue: string): Promise<false> => {
+      options.skipReason = `${postBackground.BG_FAIL_PREFIX} ${blocked ?? postBackground.BG_PICK_FAILED}`;
+      options.skipDetail = issue;
+      console.log(`❌ [${userLabel}] ${options.skipReason} (${issue})`);
+      await capturePostFailureArtifacts({
+        page,
+        userLabel,
+        groupId: gID,
+        reason: `post_bg_failed:${issue.slice(0, 120)}`,
+        jobId: options.jobId,
+        assignmentId: options.assignmentId,
+      });
+      await discardComposer(page, composerDialog, userLabel);
+      return false;
+    };
+    /** สีของกล่องข้อความก่อนใส่พื้นหลัง — undefined = ไม่ได้ใส่พื้นหลัง */
+    let bgPlainLook: string | null | undefined;
+    if (postItem.post_bg) {
+      // blocked = เหตุที่คนอ่านเข้าใจได้เลย · กดเลือกสีไม่สำเร็จ = เหตุกลาง ๆ ให้คน ส่วนชื่อปุ่มที่เห็นเก็บใน skipDetail
+      const blocked = postBackground.backgroundBlockReason({ bg: postItem.post_bg, imageAttached, text: fullCaption });
+      if (blocked) return await skipForBackground(blocked, blocked);
+      const applied = await applyPostBackground(page, composerDialog, postItem.post_bg, userLabel).catch((e) => ({
+        issue: `ใส่พื้นหลังไม่สำเร็จ: ${String(e?.message || e).slice(0, 160)}`,
+        plainLook: null,
+      }));
+      if (applied.issue) return await skipForBackground(null, applied.issue);
+      bgPlainLook = applied.plainLook;
+    }
+
     await focusComposerSafely(page, composerDialog, captionEditor, userLabel);
     // คัดลอกแล้ววางแบบคน (10 พ.ย. 2569) — วางไม่ได้หรือวางแล้วไม่ตรง ค่อยพิมพ์ทีละบรรทัดแบบเดิม
     // โพสต์รูปอย่างเดียว (ใบสั่ง Jarvis "รูปอย่างเดียว" · 17 พ.ย. 2569) = ไม่พิมพ์อะไรเลย
@@ -799,28 +838,11 @@ export async function postToGroup(
       await humanPause(page, 600, 1200);
     }
 
-    // พื้นหลังสี — ข้อความสั้นที่ไม่มีรูปเท่านั้น (Facebook ใส่พื้นหลังกับรูปไม่ได้ และรับข้อความไม่เกิน 130 ตัว)
-    // ใบสั่งเลือกสีไว้แต่ใส่ไม่ได้ = ไม่กดโพสต์ ส่งเหตุกลับ (Jarvis 11 ธ.ค. 2569 "อย่าโพสต์เป็นข้อความเปล่าเงียบ ๆ")
-    if (postItem.post_bg) {
-      // blocked = เหตุที่คนอ่านเข้าใจได้เลย · กดเลือกสีไม่สำเร็จ = เหตุกลาง ๆ ให้คน ส่วนชื่อปุ่มที่เห็นเก็บใน skipDetail
-      const blocked = postBackground.backgroundBlockReason({ bg: postItem.post_bg, imageAttached, text: fullCaption });
-      const bgIssue =
-        blocked ??
-        (await applyPostBackground(page, composerDialog, postItem.post_bg, userLabel).catch((e) => `ใส่พื้นหลังไม่สำเร็จ: ${String(e?.message || e).slice(0, 160)}`));
-      if (bgIssue) {
-        options.skipReason = `${postBackground.BG_FAIL_PREFIX} ${blocked ?? postBackground.BG_PICK_FAILED}`;
-        options.skipDetail = bgIssue;
-        console.log(`❌ [${userLabel}] ${options.skipReason} (${bgIssue})`);
-        await capturePostFailureArtifacts({
-          page,
-          userLabel,
-          groupId: gID,
-          reason: `post_bg_failed:${bgIssue.slice(0, 120)}`,
-          jobId: options.jobId,
-          assignmentId: options.assignmentId,
-        });
-        await discardComposer(page, composerDialog, userLabel);
-        return false;
+    // ข้อความอยู่ครบแล้ว — พื้นหลังที่เลือกไว้ต้องยังอยู่ (Facebook ปลดพื้นหลังเองเมื่อข้อความไม่เข้าเงื่อนไข)
+    if (bgPlainLook !== undefined) {
+      const look = await composerLook(composerDialog);
+      if (!look || look === bgPlainLook) {
+        return await skipForBackground(null, 'วางข้อความแล้วพื้นหลังหลุด กล่องข้อความกลับเป็นสีปกติ');
       }
     }
 
