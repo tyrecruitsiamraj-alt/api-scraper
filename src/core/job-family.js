@@ -1,7 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { chatJson, modelLabel, withTextModel } from './ai-models.js';
 import { envString } from '../config.js';
-import { fetchGoogleTrendsSuggestions } from './google-trends-suggest.js';
 
 /**
  * AI Job-Family classifier + adjacent-position suggester + เนื้องาน→ตำแหน่ง.
@@ -114,7 +113,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '🚗 Transport/Driver',
     positions: ['พนักงานขับรถ', 'คนขับรถ', 'พนักงานขับรถผู้บริหาร', 'พนักงานขับรถส่วนกลาง', 'พนักงานขับรถส่งของ', 'พนักงานขับรถตู้'],
     jobDna: 'ขับรถรับส่งคนหรือสินค้าอย่างปลอดภัย ตรงเวลา และดูแลรถตามกติกา',
-    trendAnchors: ['ขับรถ', 'คนขับรถ'],
   },
   {
     match: /ทดสอบระบบ|ทดสอบซอฟต์แวร์|ตรวจสอบซอฟต์แวร์|qa|quality assurance|tester/iu,
@@ -122,7 +120,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '🔧 Technical-Skilled',
     positions: ['เจ้าหน้าที่ทดสอบระบบ', 'นักทดสอบซอฟต์แวร์', 'เจ้าหน้าที่ควบคุมคุณภาพ', 'เจ้าหน้าที่ประกันคุณภาพ', 'ผู้ทดสอบระบบ', 'เจ้าหน้าที่ตรวจสอบระบบ'],
     jobDna: 'ทดสอบระบบตามกรณีทดสอบ บันทึกข้อผิดพลาด และตรวจผลให้ถูกต้องก่อนใช้งาน',
-    trendAnchors: ['ทดสอบระบบ', 'ทดสอบซอฟต์แวร์', 'ควบคุมคุณภาพ'],
   },
   {
     match: /ธุรการ|เอกสาร|คีย์ข้อมูล|ประสานงานสำนักงาน|แอดมินสำนักงาน/u,
@@ -130,7 +127,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '📋 Service-Operational',
     positions: ['ธุรการ', 'เจ้าหน้าที่ธุรการ', 'แอดมิน', 'คีย์ข้อมูล', 'ประสานงาน', 'เจ้าหน้าที่สำนักงาน'],
     jobDna: 'จัดการเอกสารและข้อมูล ประสานงาน และทำงานตามขั้นตอนอย่างถูกต้อง',
-    trendAnchors: ['ธุรการ', 'แอดมิน', 'คีย์ข้อมูล'],
   },
   {
     match: /คลังสินค้า|สโตร์|แพ็คสินค้า|จัดส่งสินค้า|หยิบสินค้า/u,
@@ -138,7 +134,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '📋 Service-Operational',
     positions: ['พนักงานคลังสินค้า', 'พนักงานสโตร์', 'เจ้าหน้าที่คลังสินค้า', 'พนักงานแพ็คสินค้า', 'พนักงานจัดส่ง', 'เจ้าหน้าที่จัดส่ง'],
     jobDna: 'รับจ่ายและจัดเก็บสินค้า ตรวจนับ และทำงานตามระบบคลังให้ถูกต้อง',
-    trendAnchors: ['คลังสินค้า', 'พนักงานสโตร์', 'แพ็คสินค้า'],
   },
   {
     match: /รักษาความปลอดภัย|รปภ|ยาม|ตรวจตราอาคาร/u,
@@ -146,7 +141,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '🛡️ Security/Control',
     positions: ['พนักงานรักษาความปลอดภัย', 'รปภ', 'เจ้าหน้าที่รักษาความปลอดภัย', 'ยาม', 'หัวหน้ารักษาความปลอดภัย'],
     jobDna: 'ตรวจตราพื้นที่ ควบคุมการเข้าออก และรับมือเหตุผิดปกติตามระเบียบ',
-    trendAnchors: ['รักษาความปลอดภัย', 'รปภ'],
   },
   {
     match: /แม่บ้าน|ทำความสะอาด|ดูแลความสะอาด/u,
@@ -154,7 +148,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '📋 Service-Operational',
     positions: ['พนักงานทำความสะอาด', 'แม่บ้าน', 'พนักงานแม่บ้าน', 'เจ้าหน้าที่ทำความสะอาด'],
     jobDna: 'ดูแลความสะอาดพื้นที่ตามมาตรฐานและตารางงาน',
-    trendAnchors: ['แม่บ้าน', 'ทำความสะอาด'],
   },
   {
     // Must sit before the generic electrician/ซ่อมบำรุง plan so ระบบสุขาภิบาล
@@ -164,7 +157,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '🔧 Technical-Skilled',
     positions: ['ช่างประปา', 'ช่างสุขาภิบาล', 'ช่างท่อ', 'ช่างอาคาร'],
     jobDna: 'ตรวจสอบ ซ่อมแซม และแก้ไขปรับปรุงระบบสุขาภิบาล ประปา หรือท่อ',
-    trendAnchors: ['ช่างประปา', 'ช่างสุขาภิบาล', 'ช่างท่อ'],
   },
   {
     match: /ช่างไฟ|ช่างซ่อม|ซ่อมบำรุง|ช่างเทคนิค|ช่างอาคาร/u,
@@ -172,7 +164,6 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '🔧 Technical-Skilled',
     positions: ['ช่างเทคนิค', 'ช่างซ่อมบำรุง', 'ช่างไฟฟ้า', 'ช่างอาคาร', 'เจ้าหน้าที่ซ่อมบำรุง'],
     jobDna: 'ตรวจซ่อมและบำรุงรักษาอุปกรณ์หรือระบบตามขั้นตอนความปลอดภัย',
-    trendAnchors: ['ช่างเทคนิค', 'ช่างซ่อมบำรุง', 'ช่างไฟฟ้า'],
   },
   {
     match: /(?:ฝ่าย)?ขาย|เซลล์|เสนอขาย|ปิดการขาย|พัฒนาธุรกิจ|ดูแลลูกค้า/u,
@@ -180,35 +171,46 @@ const KNOWN_DESCRIPTION_PLANS = [
     familyLabel: '🎭 Presentation-Forward',
     positions: ['พนักงานขาย', 'เซลล์', 'เจ้าหน้าที่ฝ่ายขาย', 'ที่ปรึกษาการขาย', 'นักพัฒนาธุรกิจ', 'ฝ่ายขาย'],
     jobDna: 'ค้นหาลูกค้า นำเสนอสินค้า ดูแลความสัมพันธ์ และปิดการขาย',
-    trendAnchors: ['พนักงานขาย', 'เซลล์', 'ฝ่ายขาย'],
   },
 ];
 
-function cleanTrendTerm(value) {
-  return String(value ?? '').replace(/\s+/g, ' ').replace(/^(?:หางาน|สมัครงาน|รับสมัคร|งาน)\s*/u, '').trim();
-}
-
 /**
- * Google แนะนำข้อความค้นหาเป็นเพียงสัญญาณคำที่คนใช้ ไม่ใช่จำนวนค้นหา.
- * ใช้ได้เฉพาะคำที่ยังมี anchor ของ Family เดิม เพื่อไม่ให้เทรนด์พาไปคนละสายงาน.
+ * ยึดแผนคำค้นกับชื่อตำแหน่งในใบขอ (11 ธ.ค. 2569 เจ้าของแจ้ง "Scrap มาไม่ตรง")
+ * เนื้องานในใบมักเขียนกว้าง ๆ เช่น "ปฏิบัติงานตามแผน รายงานหัวหน้า" — AI เดาสายงานจากเนื้องานแล้วพาไปคนละสาย:
+ * ขอ "ช่างไฟฟ้า" ได้พนักงานฝ่ายผลิต · ขอคนขับรถได้ธุรการ · ขอดูแลสวนได้คนขับรถ (16 จาก 215 ใบใน 30 วัน)
+ * - พจนานุกรมรู้จักสายของชื่อตำแหน่ง แต่แผนอยู่คนละสาย → ใช้สายของชื่อตำแหน่ง (เก็บเงื่อนไขบังคับจากเนื้องานไว้)
+ * - คำค้นแรก = ตำแหน่งในพจนานุกรมที่อยู่ในชื่อ (ยาวสุด) เช่น "พนักงานขับรถ นายไทย" → "พนักงานขับรถ" · ไม่รู้จัก = ชื่อตำแหน่งเอง
+ * ชื่อตำแหน่งเต็มเข้ารายการตำแหน่งที่นับว่าตรงสายเสมอ (titleTerm) — ผู้เรียกใส่ใน accepted_positions
  */
-async function addSafeTrendPositions(plan) {
-  if (envString('JOB_SEARCH_TRENDS_ENABLED', '1') === '0') return plan;
-  const anchors = plan.trendAnchors ?? plan.positions.slice(0, 2);
-  try {
-    const suggestions = await fetchGoogleTrendsSuggestions(anchors[0], { timeoutMs: 8_000 });
-    const extra = suggestions
-      .map((item) => cleanTrendTerm(item.keyword))
-      .filter((term) => term && term.length <= 36 && !/[A-Za-z]/.test(term))
-      .filter((term) => anchors.some((anchor) => term.includes(anchor) || anchor.includes(term)))
-      .filter((term) => !plan.positions.includes(term))
-      // "คนสวน" อยู่ใน "หัวหน้าคนสวน" — งานหัวหน้าห้ามได้คำระดับพนักงานกลับมาจาก Trends
-      .filter((term) => keepLevelTerms([term], plan.level).length > 0);
-    return { ...plan, positions: [...plan.positions, ...extra.slice(0, 3)], trendTerms: extra.slice(0, 3) };
-  } catch (error) {
-    console.warn(`  [job-family] Google Trends แนะนำคำค้นใช้ไม่ได้ — ใช้พจนานุกรมเดิม (${error.message})`);
-    return plan;
+export function anchorPlanToTitle(plan, title) {
+  const t = String(title ?? '').replace(/\s+/g, ' ').trim();
+  if (!t || !plan) return plan;
+  const titlePlan = knownPositionsFromDescription(t);
+  let anchored = plan;
+  if (titlePlan && plan.family && titlePlan.family !== plan.family) {
+    console.warn(`  [job-family] แผนจากเนื้องานอยู่สาย ${plan.familyLabel || plan.family} แต่ใบขอ "${t}" อยู่สาย ${titlePlan.familyLabel} — ใช้สายของชื่อตำแหน่ง`);
+    anchored = {
+      ...titlePlan,
+      level: plan.level,
+      jobDna: plan.jobDna || titlePlan.jobDna,
+      hardFilters: plan.hardFilters || [],
+      reason: `เนื้องานพาไปสาย ${plan.familyLabel || plan.family} แต่ใบขอระบุ "${t}" — ค้นตามสายของชื่อตำแหน่ง`,
+      model: plan.model,
+    };
   }
+  const inTitle = (titlePlan?.positions || []).filter((p) => t.includes(p)).sort((a, b) => b.length - a.length)[0];
+  // ระดับงานดูจากเนื้องาน: ชื่อ "ช่างอาคาร" แต่เนื้องานวางแผน/คุมทีม = หัวหน้า — ชื่อตำแหน่งบอกแค่สายงาน
+  // ห้ามเอาชื่อระดับพนักงานกลับมาเป็นคำค้นหรือนับว่าผ่าน (เจ้าของ 16 พ.ย. 2569 "ค้นหาคนสวน ต่อให้เจอก็ไม่ตอบโจทย์")
+  if (anchored.level === 'supervisor') {
+    const titleIsSupervisor = keepLevelTerms([t], 'supervisor').length > 0;
+    let positions = keepLevelTerms([titleIsSupervisor ? t : inTitle || t, ...anchored.positions], 'supervisor');
+    if (!positions.length) {
+      const core = (inTitle || t).replace(/^(?:เจ้าหน้าที่|พนักงาน)\s*/u, '').trim();
+      positions = cleanList([`หัวหน้า${core}`, 'หัวหน้าช่าง', 'หัวหน้างาน', 'ผู้ควบคุมงาน']);
+    }
+    return { ...anchored, positions, titleTerm: titleIsSupervisor ? t : undefined };
+  }
+  return { ...anchored, positions: cleanList([inTitle || t, ...anchored.positions]), titleTerm: t };
 }
 
 /**
@@ -251,7 +253,20 @@ export function acceptedPositionsForTitle(title) {
   const direct = String(title || '').trim();
   if (!direct) return [];
   const family = knownPositionsFromDescription(direct);
-  return cleanList([direct, ...(family?.positions || [])]);
+  return qualifyingPositions([direct, ...(family?.positions || [])], direct);
+}
+
+/**
+ * ชื่อตำแหน่งกว้างที่ใช้ "ค้น" ได้ (เว็บหางานต้องค้นกว้างถึงจะได้คนพอ) แต่ห้าม "นับว่าตรงสาย"
+ * เพราะช่างโรงงาน/คนอยากทำฝ่ายผลิตก็เขียนแบบนี้ — 11 ธ.ค. 2569 ใบช่างอาคารบุญถาวร 11–12 จาก 60 คนที่ผ่านเป็นแบบนี้
+ * ยกเว้นใบขอใช้ชื่อนี้เอง (เช่นใบ "ช่างเทคนิค")
+ */
+const BROAD_ROLE_TERM = /^(?:ช่างเทคนิค|ช่างทั่วไป|พนักงานทั่วไป|พนักงานผลิต|พนักงานฝ่ายผลิต|พนักงานโรงงาน|พนักงานปฏิบัติการ|พนักงานปฏิบัติงาน|โอเปอเรเตอร์|operator)$/iu;
+
+/** ตำแหน่งที่นับว่าตรงสาย = คำค้นที่ไม่กว้าง + ชื่อตำแหน่งในใบขอ (เข้าเสมอ) */
+export function qualifyingPositions(terms, title) {
+  const t = String(title ?? '').replace(/\s+/g, ' ').trim();
+  return cleanList([t, ...(terms || [])]).filter((term) => term === t || !BROAD_ROLE_TERM.test(term.replace(/\s+/g, '')));
 }
 
 function cleanList(v) {
@@ -396,20 +411,21 @@ export async function suggestAdjacentPositions({ position, keyword, province, pl
 /**
  * โหมดเนื้องาน: รับคำอธิบายภาระงาน คืนชุดคำค้นตำแหน่งที่ค้นผู้สมัครได้จริง
  * (เรียงจากตรงสุด→ใกล้เคียงใน Family เดียวกัน).
- * @param {{ description: string, province?: string, platform?: string }} args
+ * @param {{ description: string, province?: string, platform?: string, title?: string }} args — title = ชื่อตำแหน่งในใบขอ (ยึดสายงานตามนี้)
  * @returns {Promise<null | { family:string, familyLabel:string, positions:string[], reason:string, model:string }>}
  */
-export async function positionsFromDescription({ description, province, platform } = {}) {
+export async function positionsFromDescription({ description, province, platform, title } = {}) {
   const desc = String(description || '').trim();
   if (!desc) return null;
 
   const knownPlan = knownPositionsFromDescription(desc);
   // A short phrase is already a recognizable job title, not a detailed job
   // description. Prefer the stable dictionary and start sourcing immediately.
-  if (knownPlan && desc.length <= 40) return addSafeTrendPositions(knownPlan);
+  if (knownPlan && desc.length <= 40) return anchorPlanToTitle(knownPlan, title);
 
   const ctx = [
     `เนื้องาน/ภาระงานที่ต้องการหาคนมาทำ:\n"${desc}"`,
+    title ? `ชื่อตำแหน่งในใบขอ: "${title}" — คำค้นทุกคำต้องอยู่สายงานเดียวกับชื่อตำแหน่งนี้ ถ้าเนื้องานเขียนกว้าง ๆ ไม่บอกสายงาน ให้ยึดชื่อตำแหน่ง` : '',
     province ? `จังหวัดที่ทำงาน: ${province}` : '',
     platform ? `เว็บหางาน: ${platform}` : '',
   ].filter(Boolean).join('\n');
@@ -424,7 +440,7 @@ export async function positionsFromDescription({ description, province, platform
     tool: DESC_TOOL,
     userMsg: `แปลงเนื้องานนี้เป็นชุดคำค้นตำแหน่ง:\n${ctx}`,
   });
-  if (!res) return knownPlan;
+  if (!res) return anchorPlanToTitle(knownPlan, title);
   const out = res.out;
   let positions = cleanList(out?.positions);
   // sanitize กันโมเดลดื้อ: ตัดคำที่มีอังกฤษปน + วลียาวเกินจริง (คนไม่เขียนแบบนี้ในเรซูเม่ → ค้นได้ 0)
@@ -467,5 +483,5 @@ export async function positionsFromDescription({ description, province, platform
     reason: String(out.reason || '').trim(),
     model: res.modelUsed,
   };
-  return addSafeTrendPositions(generatedPlan);
+  return anchorPlanToTitle(generatedPlan, title);
 }

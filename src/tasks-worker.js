@@ -40,7 +40,7 @@ import { extractAttachment } from './core/ollama.js';
 import { hasPdfTool, ocrModel } from './core/ai-models.js';
 import { contactsFromText } from './core/contacts.js';
 import { finalizeCandidateRecord, hasUsefulEducation, hasUsefulWorkExperience } from './providers/jobbkk/parser.js';
-import { acceptedPositionsForTitle, keepLevelTerms, suggestAdjacentPositions, positionsFromDescription } from './core/job-family.js';
+import { acceptedPositionsForTitle, keepLevelTerms, qualifyingPositions, suggestAdjacentPositions, positionsFromDescription } from './core/job-family.js';
 import { resolveSearchIdentityFromDescription } from '../web/lib/scrape-intake.js';
 import { filterZeroYieldExpansionTerms } from './core/scrape-failure-learning.js';
 import { isZeroYieldRound, zeroYieldNote } from './core/zero-yield.js';
@@ -236,7 +236,7 @@ export async function runTask(t, runtime) {
     console.log(`  🧠 แปลงเนื้องาน → ตำแหน่ง: "${jobDesc.slice(0, 60)}${jobDesc.length > 60 ? '…' : ''}"`);
     let dp = null;
     try {
-      dp = await positionsFromDescription({ description: jobDesc, province: (t.criteria || {}).province, platform: connector.platform });
+      dp = await positionsFromDescription({ description: jobDesc, province: (t.criteria || {}).province, platform: connector.platform, title: searchIdentity.searchTitle });
     } catch (e) {
       console.warn(`  แปลงเนื้องานล้มเหลว: ${e.message}`);
     }
@@ -265,7 +265,8 @@ export async function runTask(t, runtime) {
         // licence requirements are hard gates; the rest rank the shortlist.
         hard_filters: aiFilters.filter((filter) => filter.is_hard),
         soft_scores: aiFilters.filter((filter) => !filter.is_hard),
-        accepted_positions: dp.positions,
+        // ชื่อตำแหน่งเต็มในใบขอนับว่าตรงสายเสมอ · คำกว้างอย่าง "ช่างเทคนิค" ใช้ค้นได้แต่ไม่นับผ่าน (11 ธ.ค. 2569)
+        accepted_positions: qualifyingPositions(dp.positions, dp.titleTerm),
       };
       try {
         const learned = await recommendedSourcingTerms({
