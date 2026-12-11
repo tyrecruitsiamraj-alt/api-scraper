@@ -2376,6 +2376,14 @@ export async function createScrapeTaskFromSoRecruit(
           WHERE id = $1 AND status NOT IN ('running', 'queued')`,
         [taskId, `${requestNo} · ${position || 'Scraping งาน'}`, connectorId, target, JSON.stringify(criteria)],
       );
+    } else if (existing[0].status === 'queued') {
+      // งานที่ยังรอคิว (ยังไม่ได้ค้นรอบนี้) ใช้เป้าจากคำสั่งล่าสุด — เกณฑ์/บัญชีคงเดิม ค้นต่อจากที่ค้างได้
+      // 11 ธ.ค. 2569: สั่งใหม่ขอ 10–12 คน แต่งานที่รอคิวอยู่ยังค้นถึง 20 กินโควต้า JobThai จนเต็มกลางวัน
+      await q(
+        `UPDATE scrape_tasks SET target_count = $2, updated_at = now()
+          WHERE id = $1 AND status = 'queued' AND target_count IS DISTINCT FROM $2`,
+        [taskId, target],
+      );
     }
   }
   const inserted = existing[0] ? [] : await q<{ id: string }>(
