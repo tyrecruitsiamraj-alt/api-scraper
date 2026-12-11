@@ -23,7 +23,7 @@ import { normalizePosterLayout, normalizePosterStandard, posterFieldsForQuality,
 import type { PosterLayout, PosterStandard } from '../../src/core/poster-template.js';
 import { evaluateResumeQualification } from '../../src/core/resume-qualification.js';
 import { maskThaiIds } from '../../src/core/thai-id-mask.js';
-import { selectPreferredScrapeWorker } from '../../src/core/worker-selection.js';
+import { scrapeQueuePin, selectPreferredScrapeWorker } from '../../src/core/worker-selection.js';
 import { dailyCapCeiling, effectiveDailyCapFor, needsWarmup } from '../../autopost/server/post-pacing.js';
 import { fbLimitCountSql, isRetiredReason, returnToPostingStatements } from '../../autopost/server/fb-limit-pause.js';
 import { assertAgeRange, buildScrapeCriteria, hydrateJobSnapshot, jobDescriptionFromJarvis, scrapeRequestProblems } from './scrape-intake.js';
@@ -1943,15 +1943,17 @@ export async function enqueueScrapeForTask(taskId: string, ownerUser: string | n
     }
   }
   const configuredWorker = chosenWorker || String(process.env.SCRAPE_PREFERRED_WORKER ?? '').trim();
-  let preferredWorker = selectPreferredScrapeWorker(readyWorkers, configuredWorker);
-  if (!preferredWorker && configuredWorker && !chosenWorker) {
+  // ไม่ได้เลือกเครื่อง = ไม่ผูก ตัวค้นไหนว่างก็รับ · เลือกชื่อเครื่อง = ทุก slot ของเครื่องนั้นรับได้ (ดู scrapeQueuePin)
+  let placement = scrapeQueuePin(readyWorkers, configuredWorker);
+  if (!placement.ready && configuredWorker && !chosenWorker) {
     // Preferred machine offline — fall back to any ready scraper so desk "รันตอนนี้" still moves.
-    preferredWorker = selectPreferredScrapeWorker(readyWorkers, '');
-    if (preferredWorker) {
-      console.warn(`[enqueue] preferred ${configuredWorker} offline — fallback to ${preferredWorker}`);
+    placement = scrapeQueuePin(readyWorkers, '');
+    if (placement.ready) {
+      console.warn(`[enqueue] preferred ${configuredWorker} offline — fallback to any ready scraper`);
     }
   }
-  if (!preferredWorker) {
+  const preferredWorker = placement.pin;
+  if (!placement.ready) {
     await q(
       `UPDATE scrape_tasks
           SET status='idle', phase='idle', last_error=$2, updated_at=now()
@@ -1962,6 +1964,7 @@ export async function enqueueScrapeForTask(taskId: string, ownerUser: string | n
   }
 
   // Recover stale queued jobs pinned to a dead worker so "รันตอนนี้" can move again.
+  // ไม่ผูกเครื่อง ($2 null) = ไม่ทิ้งงานเดิม แค่ปลดผูกในขั้นถัดไป (คิวรอโควต้า/รอเว็บคงเวลารอเดิม)
   await q(
     `UPDATE work_queue
         SET status='error',
@@ -1971,6 +1974,7 @@ export async function enqueueScrapeForTask(taskId: string, ownerUser: string | n
         AND type='scrape'
         AND status='queued'
         AND created_at < now() - interval '2 minutes'
+        AND $2::text IS NOT NULL
         AND (preferred_worker IS NULL OR preferred_worker <> $2)`,
     [taskId, preferredWorker],
   );

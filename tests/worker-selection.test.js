@@ -4,8 +4,10 @@ import {
   scraperSlotLockName,
   scraperSlotName,
   scraperSlotPrefix,
+  scrapeQueuePin,
   selectPreferredScrapeWorker,
 } from '../src/core/worker-selection.js';
+import fs from 'node:fs';
 
 const workers = [
   { name: 'scraper-1', meta: { machine_name: 'SONB-RM009' } },
@@ -73,4 +75,31 @@ test('slot ที่มีชื่อเครื่องนำหน้าย
 test('ชื่อไฟล์ lock ตัดอักขระพิเศษเหมือน runner', () => {
   assert.equal(scraperSlotLockName('iMac ของ So-scraper-1'), 'iMac-So-scraper-1');
   assert.equal(scraperSlotLockName(''), 'standalone');
+});
+
+// 11 ธ.ค. 2569: ทุกใบผูก scraper-1 ใบ JobThai รอใบ JobBKK ทั้งที่คนละบัญชี ขณะ scraper-2/3 ว่าง
+test('ใบค้นที่ไม่ได้เลือกเครื่อง เข้าคิวแบบไม่ผูกตัวค้น ตัวไหนว่างก็รับได้', () => {
+  assert.deepEqual(scrapeQueuePin(workers, ''), { ready: true, pin: null });
+});
+
+test('เลือกชื่อเครื่อง = ผูกชื่อเครื่อง ทุก slot ของเครื่องนั้นรับได้ ไม่ใช่ slot แรก', () => {
+  assert.deepEqual(scrapeQueuePin(workers, 'sonb-rm009'), { ready: true, pin: 'SONB-RM009' });
+});
+
+test('เลือกชื่อ slot = ผูก slot นั้นตามที่เลือก', () => {
+  assert.deepEqual(scrapeQueuePin(workers, 'scraper-2'), { ready: true, pin: 'scraper-2' });
+});
+
+test('ไม่มีตัวค้นออนไลน์ หรือเครื่องที่เลือกไม่ออนไลน์ = ยังไม่ส่งเข้าคิว', () => {
+  assert.equal(scrapeQueuePin([], '').ready, false);
+  assert.equal(scrapeQueuePin(workers, 'OTHER-MACHINE').ready, false);
+});
+
+test('เว็บส่งใบค้นเข้าคิวด้วย scrapeQueuePin และไม่ทิ้งคิวเดิมตอนปลดผูก', () => {
+  const src = fs.readFileSync(new URL('../web/lib/repo.ts', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('export async function enqueueScrapeForTask'));
+  const body = fn.slice(0, fn.indexOf('\nexport ', 10));
+  assert.match(body, /scrapeQueuePin\(readyWorkers, configuredWorker\)/);
+  assert.doesNotMatch(body, /selectPreferredScrapeWorker\(readyWorkers, ''\)/);
+  assert.match(body, /\$2::text IS NOT NULL/);
 });

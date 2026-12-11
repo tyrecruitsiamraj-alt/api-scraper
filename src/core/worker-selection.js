@@ -19,6 +19,27 @@ export function selectPreferredScrapeWorker(workers = [], configuredWorker = '')
   return match?.name ?? null;
 }
 
+/**
+ * ค่าที่ใส่ preferred_worker ของงานค้นตอนเข้าคิว
+ * - ไม่ได้เลือกเครื่อง = null (ตัวค้นไหนว่างก็รับได้ ตัวกันบัญชีซ้อนอยู่ที่ connector_key ในคิวอยู่แล้ว)
+ * - เลือกชื่อ slot (scraper-2) = ผูก slot นั้น
+ * - เลือกชื่อเครื่อง (SONB-RM009) = ผูกชื่อเครื่อง ทุก slot ของเครื่องนั้นรับได้ (runner เทียบกับ hostname)
+ * เดิมผูก slot แรกของรายชื่อเสมอ ทุกใบไปกองที่ scraper-1 ใบ JobThai รอใบ JobBKK ทั้งที่คนละบัญชี
+ * ขณะ scraper-2/3 ว่าง (เจ้าของ 11 ธ.ค. 2569 "ทำไมต้องรอ jobbkk จบ ในเมื่อคนละแพลตฟอร์ม")
+ * @returns {{ ready: boolean, pin: string|null }} ready=false = ไม่มีเครื่องที่รับงานนี้ได้ตอนนี้
+ */
+export function scrapeQueuePin(workers = [], configuredWorker = '') {
+  const ready = Array.isArray(workers) ? workers : [];
+  if (!ready.length) return { ready: false, pin: null };
+  const configured = normalized(configuredWorker);
+  if (!configured) return { ready: true, pin: null };
+  const slot = ready.find((worker) => normalized(worker?.name) === configured);
+  if (slot) return { ready: true, pin: slot.name };
+  const machine = ready.find((worker) => normalized(worker?.meta?.machine_name) === configured);
+  if (machine) return { ready: true, pin: String(machine.meta.machine_name).trim() };
+  return { ready: false, pin: null };
+}
+
 const PLAIN_SLOT = /^scraper-\d+$/i;
 
 /** ชื่อเครื่องแบบสั้น ใช้นำหน้าชื่อ slot (ตัด .local ของ Mac ออก) */
