@@ -198,8 +198,8 @@ test('ใบ posted ที่ตอนนี้ไม่มีลิงก์ข
   assert.match(db.updates[0].note, /^ตีกลับ: ตรวจซ้ำแล้วไม่มีลิงก์โพสต์ของใบนี้สักกลุ่ม · กดโพสต์แล้ว 5 กลุ่ม/);
 });
 
-test('ใบ posted ไม่มีลิงก์ แต่รอบเพิ่งจบไม่ถึง 24 ชม. / ยังมีรอบค้าง / ยังมีลิงก์ / ไม่มีรอบของระบบนี้ → ไม่แตะ', () => {
-  assert.equal(closedRowFix(posted({ last_finished: hoursAgo(3) })), null);
+test('ใบ posted ไม่มีลิงก์ แต่ยังมีรอบค้าง / ยังมีลิงก์ / ไม่มีรอบของระบบนี้ / ไม่เคยกดโพสต์และรอบเพิ่งจบ → ไม่แตะ', () => {
+  assert.equal(closedRowFix(posted({ clicked: 0, last_finished: hoursAgo(3) })), null);
   assert.equal(closedRowFix(posted({ active: 1, last_finished: null })), null);
   assert.equal(closedRowFix(posted({ links: 3 })), null);
   assert.equal(closedRowFix(posted({ runs: 0 })), null);
@@ -309,4 +309,66 @@ test('ใบ posted ที่โพสต์ขึ้นแต่คอมเม
 test('เหตุคอมเมนต์ไม่ลงเป็นภาษาคน ไม่มีข้อความเทคนิค', () => {
   assert.equal(commentFailWhy('โพสต์ยังไม่ขึ้นกลุ่ม — คอมเมนต์แคปชันในรอบเก็บคอมเมนต์'), 'โพสต์รอแอดมินอนุมัติ ระบบจะคอมเมนต์ให้เมื่อโพสต์ขึ้น');
   assert.equal(commentFailWhy('คอมเมนต์แคปชันไม่สำเร็จ: locator.click: Timeout 5000ms exceeded'), 'ระบบคอมเมนต์ไม่สำเร็จ ระบบจะลองใหม่ในรอบเก็บคอมเมนต์');
+});
+
+/**
+ * 11 ธ.ค. 2569 OPL6905114 แถว 08:50: ตัวเก็บคอมเมนต์จับลิงก์ได้ 11:43 → ใบขึ้น posted 11:44
+ * → 11:45 ตรวจแล้วเป็นโพสต์ของงานอื่น ล้างลิงก์ → ใบค้าง posted ทั้งที่ไม่มีโพสต์ของตัวเอง
+ */
+test('ใบ posted ที่ลิงก์ถูกล้าง ภายใน 24 ชม. หลังรอบจบ → กลับเป็นรอยืนยัน โน้ตบอกเวลาที่หาถึง', () => {
+  const last = '2026-12-11T01:52:24Z';
+  const now = Date.parse('2026-12-11T04:50:00Z');
+  const fix = closedRowFix(posted({ request_no: 'OPL6905114', clicked: 1, last_finished: last, notes: '' }), now);
+  assert.deepEqual(fix, { status: 'in_progress', note: unconfirmedNote(1, Date.parse(last) + 24 * 3_600_000) });
+  assert.match(fix.note, /ระบบหาต่อถึง 12 ธ\.ค\. 08:52/);
+  // โน้ต "โพสต์ได้ …" ของระบบเอง เขียนทับได้ · โน้ตที่คนพิมพ์ไม่ทับ แต่สถานะยังต้องกลับตามจริง
+  assert.equal(closedRowFix(posted({ clicked: 1, last_finished: last, notes: 'โพสต์ได้ 1 กลุ่ม' }), now).status, 'in_progress');
+  assert.deepEqual(closedRowFix(posted({ clicked: 1, last_finished: last, notes: 'ลูกค้าขอเลื่อนประกาศ' }), now), { status: 'in_progress', note: null });
+});
+
+test('ตัวตรวจใบปิดแล้วอ่านโน้ตเดิมมาด้วย (ไม่งั้นโน้ตที่คนพิมพ์ถูกทับ) · เปลี่ยนกลับเป็นรอยืนยันนับใน pending', async () => {
+  const sqls = [];
+  const updates = [];
+  const rowsOf = async (sql, params = []) => {
+    sqls.push(sql);
+    if (sql.startsWith('SET LOCAL')) return [];
+    if (sql.includes("x.status = 'in_progress'") && !sql.includes('WITH o AS')) return [];
+    if (sql.includes('WITH o AS')) {
+      return [{ id: 'row-9', request_no: 'OPL6905114', status: 'posted', notes: '', runs: 1, active: 0,
+        last_finished: new Date(Date.now() - 3_600_000).toISOString(), links: 0, clicked: 1 }];
+    }
+    if (sql.startsWith('UPDATE')) {
+      updates.push({ status: params[1], from: params[3] });
+      return [{ id: params[0] }];
+    }
+    throw new Error(`unexpected sql: ${sql.slice(0, 60)}`);
+  };
+  const r = await syncJarvisPostOrders(rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.match(sqls.find((x) => x.includes('WITH o AS')), /SELECT o\.id, o\.request_no, o\.status, o\.notes,/);
+  assert.deepEqual(r, { posted: [], rejected: [], pending: ['OPL6905114'] });
+  assert.deepEqual(updates, [{ status: 'in_progress', from: 'posted' }]);
+});
+
+/**
+ * 11 ธ.ค. 2569 SQ6911002: สั่ง 3 กลุ่ม ได้ลิงก์ 1 · กดแล้วยังหาไม่เจอ 1 · ไม่ได้ลอง 1 (เครื่องเริ่มใหม่ตอนอัปเดตโค้ด) แต่โน้ตว่าง
+ * เจ้าของเลือก: โน้ตบอกทุกกลุ่มที่ไม่ได้ขึ้น พร้อมเหตุ
+ */
+test('ใบ posted ที่บางกลุ่มรอยืนยัน / ไม่สำเร็จ / ไม่ได้ลอง → โน้ตบอกครบทุกกอง นับ "โพสต์ได้" จากกลุ่มที่มีลิงก์', () => {
+  const lastFinished = '2026-12-11T04:27:23Z';
+  const row = {
+    status: 'posted', runs: 1, active: 0, last_finished: lastFinished, links: 1, linked_groups: 1, clicked: 2, notes: '',
+    planned: 3, attempted_groups: 2, unconfirmed_groups: 1, failed_groups: 0,
+    stop_reason: 'เครื่องเริ่มใหม่ระหว่างทำงาน งานนี้ถูกหยุดกลางทาง สั่งใหม่ได้เลย',
+  };
+  const now = Date.parse('2026-12-11T05:00:00Z');
+  assert.deepEqual(closedRowFix(row, now), {
+    status: 'posted',
+    note: 'โพสต์ได้ 1 กลุ่ม · รอยืนยัน 1 กลุ่ม: กดโพสต์แล้ว ยังหาโพสต์ในกลุ่มไม่เจอ ระบบหาต่อถึง 12 ธ.ค. 11:27 · ไม่ได้โพสต์ 1 กลุ่ม: เครื่องเริ่มใหม่ระหว่างทำงาน งานนี้ถูกหยุดกลางทาง สั่งใหม่ได้เลย',
+  });
+  // ครบ 24 ชม. แล้วยังไม่เจอ = ไม่ขึ้น · ลองแล้วไม่สำเร็จ บอกเหตุย่อ
+  const late = closedRowFix({ ...row, notes: closedRowFix(row, now).note, attempted_groups: 3, failed_groups: 1, fail_message: 'Facebook ไม่รับโพสต์: คุณไม่สามารถโพสต์ได้ในขณะนี้' }, Date.parse('2026-12-12T05:00:00Z'));
+  assert.equal(late.note, 'โพสต์ได้ 1 กลุ่ม · ไม่ขึ้น 1 กลุ่ม: กดโพสต์แล้ว แต่โพสต์ไม่ขึ้นในกลุ่ม · ไม่สำเร็จ 1 กลุ่ม: Facebook ไม่รับโพสต์');
+  // ครบทุกกลุ่ม = ไม่แตะโน้ตว่าง · โน้ตที่คนพิมพ์ไม่ทับ
+  assert.equal(closedRowFix({ ...row, planned: 2, unconfirmed_groups: 0 }, now), null);
+  assert.equal(closedRowFix({ ...row, notes: 'ลูกค้าขอเลื่อนประกาศ' }, now), null);
 });

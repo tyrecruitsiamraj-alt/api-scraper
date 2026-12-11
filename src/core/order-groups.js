@@ -13,6 +13,9 @@ import { postedOutcome } from './post-task-state.js';
 export const GROUP_STATUSES = [
   { key: 'posted', label: 'เผยแพร่แล้ว' },
   { key: 'pending_approval', label: 'รอดำเนินการ' },
+  // กดโพสต์แล้ว ยังหาโพสต์ในกลุ่มไม่เจอ แต่ยังอยู่ในเวลาที่ระบบหาต่อ (11 ธ.ค. 2569: โน้ตใบบอกรอยืนยัน ตารางต้องไม่ขึ้นไม่สำเร็จ)
+  // ครบเวลาแล้วไม่เจอ = ไม่สำเร็จ "กดโพสต์แล้ว แต่โพสต์ไม่ขึ้นในกลุ่ม" ตรงกับที่ใบ Jarvis ถูกตีกลับ
+  { key: 'unconfirmed', label: 'รอยืนยัน' },
   // ตัวเก็บคอมเมนต์เช็กแท็บ "เนื้อหาของคุณ" แล้วเจอโพสต์อยู่แท็บปฏิเสธแล้ว / ลบออกแล้ว (12 พ.ย. 2569)
   { key: 'declined', label: 'ปฏิเสธแล้ว' },
   { key: 'removed', label: 'ลบออกแล้ว' },
@@ -33,6 +36,18 @@ export function notTriedStatus(stopCode) {
 const NO_RUN_REASON = 'ระบบไม่ได้เริ่มรอบโพสต์ให้ใบนี้';
 
 const NOT_FOUND_AFTER_POST = 'กดโพสต์แล้ว แต่โพสต์ไม่ขึ้นในกลุ่ม';
+/** เวลาที่ระบบหาโพสต์ต่อหลังรอบจบ ก่อนตัดสินว่าไม่ขึ้น — ค่าเดียวกับตัวตีกลับใบ Jarvis (jarvis-post-sync.js) */
+export const UNCONFIRMED_GRACE_MS = 24 * 3_600_000;
+
+export const thaiDateTime = (ms) =>
+  new Date(ms).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** เหตุของกลุ่มที่รอยืนยัน · untilMs = เวลาที่ระบบเลิกหา (null = รอบยังไม่จบ) */
+export function unconfirmedReason(untilMs) {
+  return untilMs
+    ? `กดโพสต์แล้ว ยังหาโพสต์ในกลุ่มไม่เจอ ระบบหาต่อถึง ${thaiDateTime(untilMs)}`
+    : 'กดโพสต์แล้ว ยังหาโพสต์ในกลุ่มไม่เจอ ระบบกำลังหาต่อ';
+}
 /** post_logs.post_status ที่ตัวเก็บคอมเมนต์บันทึก (autopost/server/post-content-status.js) */
 const ADMIN_OUTCOME = {
   'ถูกปฏิเสธ': { status: 'declined', error: 'แอดมินกลุ่มปฏิเสธโพสต์' },
@@ -48,10 +63,14 @@ const ts = (v) => (v ? new Date(v).getTime() : 0);
  *   postLogs: { group_id: string|null, post_link: string|null, post_status: string|null, at: string, account?: string|null }[],
  *   active: boolean,                   // ใบนี้ยังมีรอบรอคิว/กำลังทำ
  *   stop?: { code: string|null, reason: string|null }|null, // เหตุที่รอบหยุด (รหัสจาก post-stop.js) — ใช้แยกกลุ่มที่ไม่ได้โพสต์
+ *   lastFinished?: string|null,        // เวลาจบของรอบล่าสุดของใบนี้ — กดโพสต์แล้วยังไม่เจอโพสต์ ภายใน 24 ชม. นับจากนี้ = รอยืนยัน
+ *   now?: number,
  *   groupName?: (fb: string) => string,
  * }} input
  */
-export function orderGroupResults({ planned = [], attempts = [], postLogs = [], active = false, stop = null, groupName = (id) => id }) {
+export function orderGroupResults({ planned = [], attempts = [], postLogs = [], active = false, stop = null, lastFinished = null, now = Date.now(), groupName = (id) => id }) {
+  const confirmUntil = lastFinished ? ts(lastFinished) + UNCONFIRMED_GRACE_MS : null;
+  const stillLooking = active || (confirmUntil != null && now < confirmUntil);
   const notTried = notTriedStatus(stop?.code);
   const stopped = stop?.code === 'no_run' ? NO_RUN_REASON : String(stop?.reason ?? '').trim();
   const order = [];
@@ -82,7 +101,7 @@ export function orderGroupResults({ planned = [], attempts = [], postLogs = [], 
     else if (latest?.level === 'success' || log) status = postedOutcome(log?.post_status, null);
     else if (latest) status = 'failed';
     else status = active ? 'waiting' : notTried;
-    if (status === 'unconfirmed') {
+    if (status === 'unconfirmed' && !stillLooking) {
       status = 'failed';
       notFound = true;
     }
@@ -94,6 +113,7 @@ export function orderGroupResults({ planned = [], attempts = [], postLogs = [], 
       account: log?.account ?? latest?.account ?? null,
       error: admin ? admin.error
         : notFound ? NOT_FOUND_AFTER_POST
+        : status === 'unconfirmed' ? unconfirmedReason(active ? null : confirmUntil)
         : status === 'failed' ? shortFailReason(latest?.message)
         : status.startsWith('not_tried') ? stopped || null : null,
       // โพสต์ที่ถูกปฏิเสธ/ลบ เปิดลิงก์ไม่ได้แล้ว — โชว์เหตุแทน

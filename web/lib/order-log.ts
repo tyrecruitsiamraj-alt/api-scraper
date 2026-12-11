@@ -105,6 +105,7 @@ type RawOrder = {
   position: string | null; account: string | null; notes: string | null; jarvis_status: string;
   run_status: string | null; active: boolean; run_error: string | null; group_ids: unknown; task_id: string | null; task_status: string | null;
   run_count: number; stop_code: string | null; stop_reason: string | null; stop_log: string | null;
+  run_ids: string[] | null; last_finished: string | null;
   got: number | null; target: number | null;
 };
 
@@ -129,7 +130,7 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
          FROM "jarvis_rm".job_posting_requests r
      ),
      runs AS (
-       SELECT DISTINCT p.id, p.run_id, p.status, p.created_at, NULLIF(TRIM(COALESCE(p.error, '')), '') AS error, jid AS job_id,
+       SELECT DISTINCT p.id, p.run_id, p.status, p.created_at, p.finished_at, NULLIF(TRIM(COALESCE(p.error, '')), '') AS error, jid AS job_id,
               -- to_jsonb: คอลัมน์ stop_* เพิ่มทีหลัง (ฐานที่ยังไม่อัปเดตไม่มี) ห้ามให้หน้าเว็บล้ม
               NULLIF(to_jsonb(p)->>'stop_code', '') AS stop_code, NULLIF(to_jsonb(p)->>'stop_reason', '') AS stop_reason
          FROM ${AP}.post_run_queue p
@@ -142,6 +143,7 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
             req.jarvis_status, req.group_ids,
             lastrun.status AS run_status, COALESCE(lastrun.active, false) AS active, lastrun.error AS run_error,
             COALESCE(lastrun.run_count, 0)::int AS run_count, lastrun.stop_code, lastrun.stop_reason, stoplog.message AS stop_log,
+            lastrun.run_ids, lastrun.last_finished,
             t.id::text AS task_id, t.status AS task_status, t.progress_got AS got, t.progress_target AS target
        FROM req
        LEFT JOIN LATERAL (
@@ -151,7 +153,8 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
                 count(*) AS run_count,
                 (array_agg(ru.stop_code ORDER BY ru.created_at DESC) FILTER (WHERE ru.stop_code IS NOT NULL))[1] AS stop_code,
                 (array_agg(ru.stop_reason ORDER BY ru.created_at DESC) FILTER (WHERE ru.stop_code IS NOT NULL))[1] AS stop_reason,
-                array_agg(ru.run_id) FILTER (WHERE ru.run_id IS NOT NULL) AS run_ids
+                array_agg(ru.run_id) FILTER (WHERE ru.run_id IS NOT NULL) AS run_ids,
+                max(ru.finished_at) AS last_finished
            FROM runs ru
           WHERE req.type = 'content'
             AND ru.job_id = 'jv-' || lower(req.request_no)
@@ -232,16 +235,16 @@ async function loadPostGroups(orders: RawOrder[]): Promise<Map<string, OrderGrou
   const from = new Date(Math.min(...orders.map((o) => new Date(o.created_at).getTime())) - 60_000).toISOString();
   const plannedRaw = [...new Set(orders.flatMap((o) => (Array.isArray(o.group_ids) ? o.group_ids.map(String) : [])))];
   const [attempts, logs, groupRows] = await Promise.all([
-    q<{ job_id: string; group_id: string | null; level: string; message: string | null; at: string; account: string | null }>(
-      `SELECT l.job_id, l.group_id, l.level, l.message, l.created_at AS at,
+    q<{ job_id: string; run_id: string | null; group_id: string | null; level: string; message: string | null; at: string; account: string | null }>(
+      `SELECT l.job_id, l.run_id, l.group_id, l.level, l.message, l.created_at AS at,
               COALESCE(NULLIF(TRIM(u.name), ''), u.env_key, l.user_id) AS account
          FROM ${AP}.run_logs l LEFT JOIN ${AP}.users u ON u.id = l.user_id
         WHERE l.job_id = ANY($1::text[]) AND l.created_at >= $2
           AND l.group_id IS NOT NULL AND l.level IN ('success', 'warn', 'error')`,
       [jobIds, from],
     ),
-    q<{ job_id: string; group_id: string | null; post_link: string | null; post_status: string | null; at: string; account: string | null }>(
-      `SELECT pl.job_id, pl.group_id, pl.post_link, pl.post_status, pl.created_at AS at,
+    q<{ job_id: string; run_id: string | null; group_id: string | null; post_link: string | null; post_status: string | null; at: string; account: string | null }>(
+      `SELECT pl.job_id, pl.run_id, pl.group_id, pl.post_link, pl.post_status, pl.created_at AS at,
               COALESCE(NULLIF(TRIM(u.name), ''), u.env_key, pl.user_id) AS account
          FROM ${AP}.post_logs pl LEFT JOIN ${AP}.users u ON u.id = pl.user_id
         WHERE pl.job_id = ANY($1::text[]) AND pl.created_at >= $2`,
@@ -272,9 +275,14 @@ async function loadPostGroups(orders: RawOrder[]): Promise<Map<string, OrderGrou
     const jobId = `jv-${o.request_no.toLowerCase()}`;
     const start = new Date(o.created_at).getTime() - 60_000;
     const end = o.next_at ? new Date(o.next_at).getTime() : Infinity;
-    const inWindow = (r: { job_id: string; at: string }) => {
+    // บันทึกเป็นของใบนี้เมื่อมาจากรอบของใบนี้ (นิยามเดียวกับตัวซิงก์สถานะใบ Jarvis) — ไม่ใช่แค่เวลาตกในช่วงของใบ
+    // 11 ธ.ค. 2569: รอบของใบก่อน (Tyni Aiit 08:24) วิ่งถึง 09:01 กลุ่มที่มันโพสต์หลัง 08:50 ไปขึ้นในใบ 08:50 ของ Rand Mize
+    const ownRuns = new Set(o.run_ids ?? []);
+    const inWindow = (r: { job_id: string; run_id: string | null; at: string }) => {
+      if (r.job_id !== jobId) return false;
+      if (r.run_id) return ownRuns.has(r.run_id);
       const t = new Date(r.at).getTime();
-      return r.job_id === jobId && t >= start && t < end;
+      return t >= start && t < end;
     };
     const planned = (Array.isArray(o.group_ids) ? o.group_ids.map(String) : []).map((id) => fbOf.get(id) ?? id);
     out.set(o.id, orderGroupResults({
@@ -283,6 +291,7 @@ async function loadPostGroups(orders: RawOrder[]): Promise<Map<string, OrderGrou
       postLogs: logs.filter(inWindow),
       active: o.active || o.jarvis_status === 'pending' || (o.jarvis_status === 'in_progress' && !o.run_status),
       stop: orderStop(o),
+      lastFinished: o.last_finished,
       groupName: (fb) => nameOf.get(fb) ?? fb,
     }));
   }

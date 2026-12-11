@@ -1,3 +1,5 @@
+import { shortFailReason, thaiDateTime, UNCONFIRMED_GRACE_MS, unconfirmedReason } from './order-groups.js';
+
 /**
  * ใบสั่งโพสต์ใน Jarvis ที่ยัง "กำลังดำเนินการ" — ดูผลของรอบโพสต์ที่สั่งหลังใบนั้น แล้วเปลี่ยนสถานะใน Jarvis
  * - มีกลุ่มที่ได้ลิงก์โพสต์ → posted (เจ้าของ 9 พ.ย. 2569: สำเร็จ = มีลิงก์ให้กดดูได้ · เดิมนับแค่ "กดโพสต์สำเร็จ" ก็ posted)
@@ -15,7 +17,6 @@
  * @param {(sql: string, params?: unknown[]) => Promise<any[]>} rowsOf คืน rows ของ query
  * @param {{ autopostSchema: string }} opts
  */
-const UNCONFIRMED_GRACE_MS = 24 * 3_600_000;
 const NO_GROUP_POSTED = 'ไม่มีกลุ่มที่โพสต์ได้ในรอบนี้';
 /** run_logs ของกลุ่มที่ไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้ (autopost/server/post-background.js BG_FAIL_PREFIX · 11 ธ.ค. 2569) */
 const BG_FAIL_KIND = 'post_bg_failed';
@@ -50,8 +51,6 @@ const AUTO_REJECT_PREFIX = 'ตีกลับ:';
  */
 const UNCONFIRMED_NOTE_PREFIX = 'รอยืนยันโพสต์:';
 
-const thaiDateTime = (ms) =>
-  new Date(ms).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** โน้ตของใบที่กดโพสต์แล้วแต่ยังหาโพสต์ไม่เจอ · deadlineMs = เวลาที่จะตีกลับถ้ายังไม่เจอ */
 export function unconfirmedNote(clicked, deadlineMs) {
@@ -69,7 +68,9 @@ const ORDER_ROWS_SQL = `
   SELECT * FROM (
     SELECT r.id::text AS id, r.request_no, r.status, r.notes, r.created_at,
            lead(r.created_at) OVER (PARTITION BY r.request_no ORDER BY r.created_at) AS next_at,
-           COALESCE(to_jsonb(r)->'job_snapshot' ? 'phone_box_posts', false) AS phone_box
+           COALESCE(to_jsonb(r)->'job_snapshot' ? 'phone_box_posts', false) AS phone_box,
+           CASE WHEN jsonb_typeof(to_jsonb(r)->'job_snapshot'->'group_ids') = 'array'
+                THEN jsonb_array_length(to_jsonb(r)->'job_snapshot'->'group_ids') ELSE 0 END AS planned
       FROM "jarvis_rm".job_posting_requests r
      WHERE COALESCE(NULLIF(to_jsonb(r)->>'request_type', ''), 'content') = 'content'
        AND to_jsonb(r)->'job_snapshot' ? 'caption'
@@ -127,7 +128,7 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
   plan.push(...(await planClosedJarvisPostFixes(rowsOf, AP)));
   const result = { posted: [], rejected: [], pending: [] };
   for (const p of plan) {
-    if (await setRowStatus(rowsOf, p.row.id, p.from, p.status, p.note)) result[p.pending ? 'pending' : p.status].push(p.row.request_no);
+    if (await setRowStatus(rowsOf, p.row.id, p.from, p.status, p.note)) result[p.pending || p.status === 'in_progress' ? 'pending' : p.status].push(p.row.request_no);
   }
   return result;
 }
@@ -148,14 +149,42 @@ export async function planClosedJarvisPostFixes(rowsOf, AP) {
        ${ORDER_ROWS_SQL} AND NOT x.phone_box
          AND (x.status = 'posted' OR (x.status = 'rejected' AND x.notes LIKE $1))
      ), runs AS (
-       SELECT o.id AS row_id, q.run_id, q.status, q.finished_at
+       SELECT o.id AS row_id, q.run_id, q.status, q.finished_at, q.created_at,
+              NULLIF(to_jsonb(q)->>'stop_reason', '') AS stop_reason
          FROM o JOIN ${AP}.post_run_queue q
            ON q.created_at >= o.created_at AND (o.next_at IS NULL OR q.created_at < o.next_at)
         WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(q.assignment_ids::jsonb) a
                         JOIN ${AP}.assignments asg ON asg.id = a
                        WHERE asg.job_ids ? ('jv-' || lower(o.request_no)))
      )
-     SELECT o.id, o.request_no, o.status,
+     SELECT o.id, o.request_no, o.status, o.notes, o.planned,
+            (SELECT runs.stop_reason FROM runs WHERE runs.row_id = o.id ORDER BY runs.created_at DESC LIMIT 1) AS stop_reason,
+            (SELECT count(DISTINCT p.group_id) FROM ${AP}.post_logs p
+              WHERE p.job_id = 'jv-' || lower(o.request_no) AND COALESCE(p.post_link, '') <> ''
+                AND p.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS linked_groups,
+            -- กดโพสต์แล้ว แต่ยังไม่มีลิงก์ของกลุ่มนั้น (รอยืนยัน / ครบเวลาแล้ว = ไม่ขึ้น)
+            (SELECT count(DISTINCT l.group_id) FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.level = 'success'
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)
+                AND NOT EXISTS (SELECT 1 FROM ${AP}.post_logs p
+                                 WHERE p.job_id = l.job_id AND p.group_id = l.group_id AND COALESCE(p.post_link, '') <> ''
+                                   AND p.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)))::int AS unconfirmed_groups,
+            -- ลองแล้วไม่สำเร็จ (ไม่นับใส่พื้นหลังสีไม่ได้ ซึ่งมีส่วนของตัวเอง)
+            (SELECT count(DISTINCT l.group_id) FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.level IN ('warn', 'error')
+                AND COALESCE(l.meta->>'kind', '') <> '${BG_FAIL_KIND}'
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)
+                AND NOT EXISTS (SELECT 1 FROM ${AP}.run_logs s
+                                 WHERE s.job_id = l.job_id AND s.group_id = l.group_id AND (s.level = 'success' OR s.meta->>'kind' = '${BG_FAIL_KIND}')
+                                   AND s.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)))::int AS failed_groups,
+            (SELECT l.message FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.level IN ('warn', 'error') AND l.group_id IS NOT NULL
+                AND COALESCE(l.meta->>'kind', '') <> '${BG_FAIL_KIND}'
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id)
+              ORDER BY l.created_at DESC LIMIT 1) AS fail_message,
+            (SELECT count(DISTINCT l.group_id) FROM ${AP}.run_logs l
+              WHERE l.job_id = 'jv-' || lower(o.request_no) AND l.group_id IS NOT NULL AND l.level IN ('success', 'warn', 'error')
+                AND l.run_id IN (SELECT runs.run_id FROM runs WHERE runs.row_id = o.id))::int AS attempted_groups,
             (SELECT count(*) FROM runs WHERE runs.row_id = o.id)::int AS runs,
             (SELECT count(*) FROM runs WHERE runs.row_id = o.id AND runs.status IN ('queued', 'running'))::int AS active,
             (SELECT max(runs.finished_at) FROM runs WHERE runs.row_id = o.id) AS last_finished,
@@ -215,9 +244,16 @@ export function closedRowFix(row, now = Date.now()) {
     return links > 0 ? { status: 'posted', note: `ตรวจซ้ำหลังตีกลับ: เจอโพสต์ในกลุ่มภายหลัง ${links} กลุ่ม` } : null;
   }
   if (row.status !== 'posted' || Number(row.active) > 0) return null;
-  if (links > 0) return postedNoteFix(row, clicked);
+  if (links > 0) return postedNoteFix(row, now);
   const last = row.last_finished ? new Date(row.last_finished).getTime() : 0;
-  if (now - last < UNCONFIRMED_GRACE_MS) return null;
+  if (now - last < UNCONFIRMED_GRACE_MS) {
+    // 11 ธ.ค. 2569 OPL6905114: ตัวเก็บคอมเมนต์จับลิงก์ได้ 11:43 → ใบขึ้น posted 11:44 → ตรวจแล้วเป็นโพสต์ของงานอื่น ล้างลิงก์ 11:45
+    // ใบค้าง posted ทั้งที่ไม่มีโพสต์ของตัวเอง → กลับเป็นรอยืนยัน (ระบบยังหาต่อจนครบเวลา) ไม่ใช่รอ 24 ชม. แล้วค่อยตีกลับ
+    if (clicked === 0) return null;
+    const current = String(row.notes ?? '').trim();
+    const ownNote = !current || current.startsWith(BG_PARTIAL_PREFIX) || current.startsWith(UNCONFIRMED_NOTE_PREFIX);
+    return { status: 'in_progress', note: ownNote ? unconfirmedNote(clicked, last + UNCONFIRMED_GRACE_MS) : null };
+  }
   const why = clicked > 0
     ? `กดโพสต์แล้ว ${clicked} กลุ่ม แต่หาโพสต์ในกลุ่มไม่เจอ (ลิงก์ที่จับได้ก่อนหน้าตรวจแล้วไม่ใช่โพสต์ของใบนี้)`
     : NO_GROUP_POSTED;
@@ -226,15 +262,30 @@ export function closedRowFix(row, now = Date.now()) {
 
 /**
  * โน้ตของใบที่โพสต์ได้ แต่มีบางอย่างไม่ครบ (11 ธ.ค. 2569):
+ * - บางกลุ่มกดโพสต์แล้วยังหาโพสต์ไม่เจอ (รอยืนยันถึงเวลาเดียวกับตาราง / ครบเวลาแล้ว = ไม่ขึ้น)
+ * - บางกลุ่มลองแล้วไม่สำเร็จ · บางกลุ่มไม่ได้ลองเพราะรอบหยุดก่อน (เช่นเครื่องเริ่มใหม่) — เจ้าของเลือก 11 ธ.ค. 2569 หลัง SQ6911002 โน้ตว่าง
  * - บางกลุ่มไม่ได้โพสต์เพราะใส่พื้นหลังสีไม่ได้
  * - โพสต์ขึ้นแล้วแต่คอมเมนต์ข้อความเต็ม/ลิงก์สมัครใต้โพสต์ยังไม่ลง (คนเห็นแค่รูปหรือข้อความสั้น)
+ * "โพสต์ได้ X กลุ่ม" = กลุ่มที่มีลิงก์โพสต์ (นิยามเดียวกับ "สำเร็จ" ทั้งระบบ)
  * ภายหลังแก้ได้ครบ (คอมเมนต์ลงในรอบเก็บคอมเมนต์) = เขียน "โพสต์ได้ X กลุ่ม" ทับโน้ตเดิมของตัวนี้
  * ไม่ทับโน้ตที่ไม่ใช่ของตัวนี้ (เช่น phone-box / ตรวจซ้ำหลังตีกลับ)
  */
-function postedNoteFix(row, clicked) {
+function postedNoteFix(row, now = Date.now()) {
   const bgFailed = Number(row.bg_failed) || 0;
   const commentMissing = Number(row.comment_missing) || 0;
+  const linked = Number(row.linked_groups) || Number(row.links) || 0;
+  const unconfirmed = Number(row.unconfirmed_groups) || 0;
+  const failed = Number(row.failed_groups) || 0;
+  const notTried = Math.max(0, (Number(row.planned) || 0) - (Number(row.attempted_groups) || 0));
+  const until = row.last_finished ? new Date(row.last_finished).getTime() + UNCONFIRMED_GRACE_MS : null;
   const parts = [];
+  if (unconfirmed) {
+    parts.push(until && now >= until
+      ? `ไม่ขึ้น ${unconfirmed} กลุ่ม: กดโพสต์แล้ว แต่โพสต์ไม่ขึ้นในกลุ่ม`
+      : `รอยืนยัน ${unconfirmed} กลุ่ม: ${unconfirmedReason(until)}`);
+  }
+  if (failed) parts.push(`ไม่สำเร็จ ${failed} กลุ่ม: ${shortFailReason(row.fail_message)}`);
+  if (notTried) parts.push(`ไม่ได้โพสต์ ${notTried} กลุ่ม: ${String(row.stop_reason ?? '').trim() || 'รอบจบก่อนถึงกลุ่มนี้'}`);
   if (bgFailed) parts.push(`ไม่ได้โพสต์ ${bgFailed} กลุ่ม ใส่พื้นหลังสีไม่ได้: ${bgFailWhy(row.bg_message)}`);
   if (commentMissing) {
     parts.push(`โพสต์ขึ้นแล้ว ${commentMissing} กลุ่ม แต่ยังไม่มีคอมเมนต์ข้อความเต็มและลิงก์สมัครใต้โพสต์: ${commentFailWhy(row.comment_error)}`);
@@ -243,7 +294,7 @@ function postedNoteFix(row, clicked) {
   const ours = current.startsWith(BG_PARTIAL_PREFIX);
   if (!parts.length && !ours) return null;
   if (current && !ours) return null;
-  const note = [`${BG_PARTIAL_PREFIX}${clicked} กลุ่ม`, ...parts].join(' · ');
+  const note = [`${BG_PARTIAL_PREFIX}${linked} กลุ่ม`, ...parts].join(' · ');
   return current === note ? null : { status: 'posted', note };
 }
 

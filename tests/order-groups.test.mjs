@@ -4,7 +4,7 @@ import { orderGroupResults, countGroupStatuses, linkedCount, shortFailReason } f
 
 const at = (m) => `2026-11-09T02:${String(m).padStart(2, '0')}:00Z`;
 
-test('ใบ 5 กลุ่ม: เผยแพร่แล้ว · รอดำเนินการ · กดแล้วไม่ขึ้น = ไม่สำเร็จ · ไม่สำเร็จ · รอคิว — นับรวมเท่าจำนวนกลุ่ม', () => {
+test('ใบ 5 กลุ่ม: เผยแพร่แล้ว · รอดำเนินการ · กดแล้วไม่ขึ้นระหว่างรอบยังวิ่ง = รอยืนยัน · ไม่สำเร็จ · รอคิว — นับรวมเท่าจำนวนกลุ่ม', () => {
   const groups = orderGroupResults({
     planned: ['1481054599057270', '433203029287064', '448099235530340', '1398230516956714', '884533619479424'],
     attempts: [
@@ -20,11 +20,11 @@ test('ใบ 5 กลุ่ม: เผยแพร่แล้ว · รอด�
     ],
     active: true,
   });
-  assert.deepEqual(groups.map((g) => g.status), ['posted', 'pending_approval', 'failed', 'failed', 'waiting']);
-  assert.equal(groups[2].error, 'กดโพสต์แล้ว แต่โพสต์ไม่ขึ้นในกลุ่ม');
+  assert.deepEqual(groups.map((g) => g.status), ['posted', 'pending_approval', 'unconfirmed', 'failed', 'waiting']);
+  assert.equal(groups[2].error, 'กดโพสต์แล้ว ยังหาโพสต์ในกลุ่มไม่เจอ ระบบกำลังหาต่อ');
   assert.equal(groups[3].error, 'Facebook ไม่รับโพสต์');
   assert.equal(groups[0].account, 'Thom Blake');
-  assert.deepEqual(countGroupStatuses(groups), { total: 5, posted: 1, pending_approval: 1, declined: 0, removed: 0, failed: 2, not_tried_machine: 0, not_tried_account: 0, not_tried_unknown: 0, waiting: 1 });
+  assert.deepEqual(countGroupStatuses(groups), { total: 5, posted: 1, pending_approval: 1, unconfirmed: 1, declined: 0, removed: 0, failed: 1, not_tried_machine: 0, not_tried_account: 0, not_tried_unknown: 0, waiting: 1 });
   assert.equal(linkedCount(groups), 2, 'สำเร็จนับเฉพาะที่มีลิงก์');
 });
 
@@ -46,7 +46,7 @@ test('รอบจบแล้วแต่ไม่ถึงกลุ่มน�
   const [g] = orderGroupResults({ planned: ['884533619479424'], active: false });
   assert.equal(g.status, 'not_tried_unknown');
   assert.equal(g.error, null);
-  assert.deepEqual(countGroupStatuses([g]), { total: 1, posted: 0, pending_approval: 0, declined: 0, removed: 0, failed: 0, not_tried_machine: 0, not_tried_account: 0, not_tried_unknown: 1, waiting: 0 });
+  assert.deepEqual(countGroupStatuses([g]), { total: 1, posted: 0, pending_approval: 0, unconfirmed: 0, declined: 0, removed: 0, failed: 0, not_tried_machine: 0, not_tried_account: 0, not_tried_unknown: 1, waiting: 0 });
 });
 
 test('กลุ่มที่ไม่ได้โพสต์ แยกกองตามรหัสเหตุที่รอบหยุด และบอกเหตุ', () => {
@@ -103,4 +103,38 @@ test('แอดมินปฏิเสธ/ลบโพสต์ (เช็ก�
   const c = countGroupStatuses(groups);
   assert.equal(c.declined, 1);
   assert.equal(c.removed, 1);
+});
+
+/**
+ * 11 ธ.ค. 2569: ใบ OPL6905114 โน้ตใน Jarvis บอก "รอยืนยันโพสต์ ระบบหาต่อถึง 12 ธ.ค. 08:52" แต่ตารางขึ้น "ไม่สำเร็จ"
+ * กดโพสต์แล้วยังไม่เจอโพสต์: ภายใน 24 ชม. หลังรอบจบ = รอยืนยัน (เวลาเดียวกับโน้ต) · ครบแล้ว = ไม่สำเร็จ
+ */
+test('กดโพสต์แล้วยังหาโพสต์ไม่เจอ: ภายใน 24 ชม. หลังรอบจบ = รอยืนยัน บอกเวลาที่หาถึง · ครบ 24 ชม. = ไม่สำเร็จ', () => {
+  const input = {
+    planned: ['226719385068994'],
+    attempts: [{ group_id: '226719385068994', level: 'success', message: null, at: '2026-12-11T01:52:10Z', account: 'Rand Mize' }],
+    postLogs: [{ group_id: '226719385068994', post_link: null, post_status: 'ไม่พบลิงก์หลังโพสต์', at: '2026-12-11T01:52:10Z', account: 'Rand Mize' }],
+    active: false,
+    lastFinished: '2026-12-11T01:52:24Z',
+  };
+  const [waiting] = orderGroupResults({ ...input, now: Date.parse('2026-12-11T04:30:00Z') });
+  assert.equal(waiting.status, 'unconfirmed');
+  assert.equal(waiting.error, 'กดโพสต์แล้ว ยังหาโพสต์ในกลุ่มไม่เจอ ระบบหาต่อถึง 12 ธ.ค. 08:52');
+  const [late] = orderGroupResults({ ...input, now: Date.parse('2026-12-12T01:53:00Z') });
+  assert.equal(late.status, 'failed');
+  assert.equal(late.error, 'กดโพสต์แล้ว แต่โพสต์ไม่ขึ้นในกลุ่ม');
+});
+
+/**
+ * 11 ธ.ค. 2569: รอบของใบ OPL6905114 แถว 08:24 (Tyni Aiit) วิ่งถึง 09:01 กลุ่มที่โพสต์หลัง 08:50 ไปขึ้นในแถว 08:50 (Rand Mize 1 กลุ่ม)
+ * ตารางรายกลุ่มต้องจับบันทึกเข้าแถวตามรอบของแถว (นิยามเดียวกับตัวซิงก์ใบ Jarvis) ไม่ใช่แค่เวลาตกในช่วง
+ */
+test('ตารางรายกลุ่ม: บันทึกที่มีเลขรอบ เป็นของแถวที่รอบนั้นสังกัด · ส่งเวลาจบรอบให้ตัวตัดสินรอยืนยัน', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../web/lib/order-log.ts', import.meta.url), 'utf8');
+  assert.match(src, /if \(r\.run_id\) return ownRuns\.has\(r\.run_id\);/);
+  assert.match(src, /SELECT l\.job_id, l\.run_id, l\.group_id/);
+  assert.match(src, /SELECT pl\.job_id, pl\.run_id, pl\.group_id/);
+  assert.match(src, /max\(ru\.finished_at\) AS last_finished/);
+  assert.match(src, /lastFinished: o\.last_finished/);
 });
