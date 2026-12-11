@@ -2,7 +2,6 @@ import type { Page, Locator } from '@playwright/test';
 import type { APIRequestContext } from '@playwright/test';
 import type { PostItem } from '../types/config';
 import { capturePostFailureArtifacts } from './capturePostFailureArtifacts';
-import { varyCaptionForGroup } from './captionVariation';
 import { commentCaptionOnPost } from './commentCaption';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const captionComment = require('../../server/caption-comment') as {
@@ -738,12 +737,13 @@ export async function postToGroup(
       }
     }
 
-    fullCaption = varyCaptionForGroup(fullCaption, gID, normalizeGroupName(groupName));
-
     // บัญชีทดลอง (29 พ.ย. 2569): โพสต์แค่รูป แคปชันไปคอมเมนต์ใต้โพสต์ · แนบรูปไม่ได้/ไม่มีแคปชัน = โพสต์แบบเดิม
     // ใบสั่ง "ข้อความสั้น + คอมเมนต์" จาก Jarvis (8 ธ.ค. 2569): ข้อความสั้นในโพสต์ (มีรูปหรือไม่ก็ได้) แคปชันเต็ม (ลิงก์ของกลุ่มนี้) ไปคอมเมนต์ — ไม่ต้องเปิดสวิตช์บัญชี
     const shortText = postItem.post_text?.trim() || '';
     const shortMode = Boolean(shortText) && Boolean(options.commentReady);
+
+    // ข้อความที่สั่งมาโพสต์ตามนั้นเป๊ะ ไม่เปลี่ยน/เติมคำต่อกลุ่ม (เจ้าของ 11 ธ.ค. 2569 "สั่งอะไรมาก็ไม่ต้องเปลี่ยนคำ")
+    // เดิมเติมคำปิดท้าย เช่น "ยินดีตอบคำถามครับ" — OPL6910100 ข้อความ 114 ตัวกลายเป็น 133 เกินที่ใส่พื้นหลังสีได้ ใบถูกตีกลับ
     const split = captionComment.splitCaption({
       enabled: Boolean(options.captionToComment) || shortMode,
       imageAttached,

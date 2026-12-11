@@ -1,7 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { APIRequestContext } from '@playwright/test';
 import type { WorkerTask } from '../types/config';
-import { varyCaptionForGroup } from './captionVariation';
 import { humanBrowsePage, humanClick, humanPause, humanReviewBeforePost, humanType } from './humanBehavior';
 
 /** Sheet URL สำหรับ User4Worker (ถ้า config ไม่มี ให้ใช้ค่าจาก env หรือ default) */
@@ -46,7 +45,7 @@ export async function postToGroupWorker(
     const editor = dialog.locator('div[contenteditable="true"][role="textbox"]').first();
     await humanClick(page, editor);
     await humanPause(page, 300, 700);
-    const caption = varyCaptionForGroup(post_content.caption, gID);
+    const caption = post_content.caption;
     for (const line of caption.split('\n')) {
       if (line.trim() !== '') await humanType(page, line);
       await page.keyboard.press('Shift+Enter');

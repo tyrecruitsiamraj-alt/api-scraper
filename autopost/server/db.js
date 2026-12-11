@@ -2821,13 +2821,27 @@ async function ensurePostPlanReservationsTable() {
   `);
 }
 
-/** จองคู่ (job, group) ของวันนี้ให้บัญชีนี้ — คืน true ถ้าว่างหรือเป็นของบัญชีนี้อยู่แล้ว */
+/**
+ * จองคู่ (job, group) ของวันนี้ให้บัญชีนี้ — คืน true ถ้าว่างหรือเป็นของบัญชีนี้อยู่แล้ว
+ * การจองของบัญชีอื่นถือว่าหมดเมื่อบัญชีนั้นไม่มีรอบกำลังวิ่ง และวันนี้ยังไม่มีโพสต์ของงานนี้ในกลุ่มนี้ (ใครโพสต์ก็นับ)
+ * 11 ธ.ค. 2569 OPL6910100: รอบแรกจองกลุ่มแล้วถูกตีกลับก่อนกดโพสต์ (พื้นหลังสีเกิน 130 ตัว)
+ * สั่งใหม่ด้วยบัญชีอื่น ถูกข้ามว่า "ถูกบัญชีอื่นจองไปแล้ววันนี้" ทั้งที่กลุ่มไม่มีโพสต์ขึ้นเลย
+ */
 async function reserveDailyPostPair(jobId, fbGroupId, userId) {
   await ensurePostPlanReservationsTable();
   const { rows } = await query(
     `INSERT INTO post_plan_reservations (day, job_id, fb_group_id, user_id)
      VALUES ((NOW() AT TIME ZONE 'Asia/Bangkok')::date, $1, $2, $3)
-     ON CONFLICT (day, job_id, fb_group_id) DO UPDATE SET user_id = post_plan_reservations.user_id
+     ON CONFLICT (day, job_id, fb_group_id) DO UPDATE SET user_id = CASE
+       WHEN post_plan_reservations.user_id <> EXCLUDED.user_id
+        AND NOT EXISTS (SELECT 1 FROM post_run_queue q
+                         WHERE q.user_id = post_plan_reservations.user_id AND q.status = 'running')
+        AND NOT EXISTS (SELECT 1 FROM post_logs l
+                         WHERE l.job_id = post_plan_reservations.job_id
+                           AND l.group_id = post_plan_reservations.fb_group_id
+                           AND l.created_at >= (post_plan_reservations.day::timestamp AT TIME ZONE 'Asia/Bangkok'))
+       THEN EXCLUDED.user_id
+       ELSE post_plan_reservations.user_id END
      RETURNING (user_id = $3) AS mine`,
     [String(jobId), String(fbGroupId), String(userId)]
   );

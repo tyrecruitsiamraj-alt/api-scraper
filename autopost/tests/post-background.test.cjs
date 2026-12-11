@@ -108,3 +108,16 @@ test('ชื่อปุ่มสีจริงจากหน้าสร้�
   // ปุ่มเปิดแถบตอนช่องว่าง
   assert.ok(BG_TOGGLE_RE.test('แสดงตัวเลือกพื้นหลัง'));
 });
+
+// 11 ธ.ค. 2569 OPL6910100: ข้อความ 114 ตัวถูกเติมคำปิดท้ายต่อกลุ่มเป็น 133 ตัว ใบพื้นหลังสีถูกตีกลับ
+// เจ้าของ: "สั่งอะไรมาก็ไม่ต้องเปลี่ยนคำ" → ถอดการเปลี่ยนคำต่อกลุ่มออกทั้งหมด
+test('ข้อความที่สั่งมาโพสต์ตามนั้น ไม่มีการเปลี่ยน/เติมคำต่อกลุ่ม', () => {
+  const dir = path.join(__dirname, '../src/helpers');
+  assert.equal(fs.existsSync(path.join(dir, 'captionVariation.ts')), false);
+  for (const f of ['postToGroup.ts', 'postToGroupWorker.ts']) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.doesNotMatch(src, /varyCaption|captionVariation/, f);
+  }
+  const worker = fs.readFileSync(path.join(dir, 'postToGroupWorker.ts'), 'utf8');
+  assert.match(worker, /const caption = post_content\.caption;/);
+});
