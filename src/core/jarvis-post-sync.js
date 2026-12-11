@@ -43,6 +43,26 @@ export function commentFailWhy(error) {
 
 /** ใบที่ระบบนี้ตีกลับขึ้นต้นด้วยคำนี้เสมอ — ใช้แยกจากใบที่คนใน Jarvis ตีกลับเอง (ห้ามเปลี่ยนคำโดยไม่แก้ตัวตรวจซ้ำ) */
 const AUTO_REJECT_PREFIX = 'ตีกลับ:';
+/**
+ * โน้ตระหว่างรอยืนยันโพสต์ (11 ธ.ค. 2569 เจ้าของ: ใบค้าง "กำลังทำ" 2 ชม. ทั้งที่รอบโพสต์จบแล้ว ไม่รู้ว่ารออะไร)
+ * กดโพสต์แล้วแต่ยังหาโพสต์ไม่เจอ = ยังตัดสินไม่ได้ (แอดมินกลุ่มอาจอนุมัติทีหลัง) → สถานะคงเดิม แต่โน้ตบอกตรง ๆ ว่ารออะไรถึงเมื่อไร
+ * เจอโพสต์ = ลบโน้ตนี้แล้วเป็น posted · ครบเวลาไม่เจอ = ตีกลับพร้อมเหตุ
+ */
+const UNCONFIRMED_NOTE_PREFIX = 'รอยืนยันโพสต์:';
+
+const thaiDateTime = (ms) =>
+  new Date(ms).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** โน้ตของใบที่กดโพสต์แล้วแต่ยังหาโพสต์ไม่เจอ · deadlineMs = เวลาที่จะตีกลับถ้ายังไม่เจอ */
+export function unconfirmedNote(clicked, deadlineMs) {
+  return `${UNCONFIRMED_NOTE_PREFIX} กดโพสต์แล้ว ${clicked} กลุ่ม แต่ยังหาโพสต์ในกลุ่มไม่เจอ (แอดมินกลุ่มอาจยังไม่อนุมัติ) · ระบบหาต่อถึง ${thaiDateTime(deadlineMs)} ถ้ายังไม่เจอจะตีกลับ`;
+}
+
+/** โน้ตเดิมเขียนทับได้ไหม — ว่าง หรือเป็นโน้ตรอยืนยันของระบบนี้เอง (ไม่ทับโน้ตที่คนพิมพ์) */
+function ownsPendingNote(notes) {
+  const n = String(notes ?? '').trim();
+  return !n || n.startsWith(UNCONFIRMED_NOTE_PREFIX);
+}
 
 /** แถวใบสั่งโพสต์ข้อความใน Jarvis + เวลาสร้างแถวถัดไปของใบขอเดียวกัน (ขอบบนของรอบที่เป็นของแถวนี้) */
 const ORDER_ROWS_SQL = `
@@ -74,11 +94,19 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
     const runIds = runs.map((r) => r.run_id).filter(Boolean);
     const { links, clicked } = await evidenceOfRuns(rowsOf, AP, jobId, runIds);
     if (links > 0) {
-      plan.push({ row, from: 'in_progress', status: 'posted', note: null });
+      // โน้ตรอยืนยันของระบบนี้หมดหน้าที่แล้ว — ล้างออก (ตัวตรวจใบปิดแล้วเขียนโน้ตที่ตรงของจริงต่อเอง)
+      const clear = String(row.notes ?? '').trim().startsWith(UNCONFIRMED_NOTE_PREFIX) ? '' : null;
+      plan.push({ row, from: 'in_progress', status: 'posted', note: clear });
       continue;
     }
     if (runs.some((r) => r.status === 'queued' || r.status === 'running')) continue;
-    if (clicked > 0 && Date.now() - lastFinishedMs(runs) < UNCONFIRMED_GRACE_MS) continue;
+    if (clicked > 0 && Date.now() - lastFinishedMs(runs) < UNCONFIRMED_GRACE_MS) {
+      const note = unconfirmedNote(clicked, lastFinishedMs(runs) + UNCONFIRMED_GRACE_MS);
+      if (ownsPendingNote(row.notes) && String(row.notes ?? '').trim() !== note) {
+        plan.push({ row, from: 'in_progress', status: 'in_progress', note, pending: true });
+      }
+      continue;
+    }
     const attempts = runIds.length
       ? await rowsOf(
         `SELECT l.group_id, g.name AS group_name, l.level, l.message, l.meta->>'kind' AS kind
@@ -97,9 +125,9 @@ export async function syncJarvisPostOrders(rowsOf, { autopostSchema }) {
     plan.push({ row, from: 'in_progress', status: 'rejected', note });
   }
   plan.push(...(await planClosedJarvisPostFixes(rowsOf, AP)));
-  const result = { posted: [], rejected: [] };
+  const result = { posted: [], rejected: [], pending: [] };
   for (const p of plan) {
-    if (await setRowStatus(rowsOf, p.row.id, p.from, p.status, p.note)) result[p.status].push(p.row.request_no);
+    if (await setRowStatus(rowsOf, p.row.id, p.from, p.status, p.note)) result[p.pending ? 'pending' : p.status].push(p.row.request_no);
   }
   return result;
 }

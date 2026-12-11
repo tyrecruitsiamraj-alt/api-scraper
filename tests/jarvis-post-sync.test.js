@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closedRowFix, commentFailWhy, postRoundFailureReason, syncJarvisPostOrders } from '../src/core/jarvis-post-sync.js';
+import { closedRowFix, commentFailWhy, postRoundFailureReason, syncJarvisPostOrders, unconfirmedNote } from '../src/core/jarvis-post-sync.js';
 
 test('เหตุตีกลับ: รอบหมดเวลาก่อนถึงกลุ่มแรก เขียนเป็นภาษาคน', () => {
   const reason = postRoundFailureReason({ status: 'failed', error: 'WORKER_POST_JOB_MAX_MS exceeded (9780000ms) — killed' }, []);
@@ -46,14 +46,14 @@ function fakeDb({ runs, evidence, attempts = [] }) {
 test('มีหลักฐานโพสต์สำเร็จในรอบของแถวนี้ → posted เฉพาะแถวนี้', async () => {
   const db = fakeDb({ runs: [{ run_id: 'run_b', status: 'running', error: null }], evidence: 1 });
   const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
-  assert.deepEqual(r, { posted: ['OPL6904054'], rejected: [] });
+  assert.deepEqual(r, { posted: ['OPL6904054'], rejected: [], pending: [] });
   assert.deepEqual(db.updates, [{ id: 'row-2', status: 'posted', note: null, from: 'in_progress' }]);
 });
 
 test('ยังมีรอบรอคิว/กำลังทำ และยังไม่สำเร็จ → ไม่แตะ', async () => {
   const db = fakeDb({ runs: [{ run_id: null, status: 'queued', error: null }], evidence: 0 });
   const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
-  assert.deepEqual(r, { posted: [], rejected: [] });
+  assert.deepEqual(r, { posted: [], rejected: [], pending: [] });
   assert.equal(db.updates.length, 0);
 });
 
@@ -70,18 +70,18 @@ test('ทุกรอบจบแล้วไม่สำเร็จสัก�
 });
 
 /** เจ้าของ 9 พ.ย. 2569: สำเร็จ = มีลิงก์ · กดโพสต์แล้วหาลิงก์ไม่เจอ ไม่ใช่สำเร็จ */
-function fakeDbClicked({ finishedAt, clicked = 1 }) {
+function fakeDbClicked({ finishedAt, clicked = 1, notes = '', links = 0 }) {
   const updates = [];
   const rowsOf = async (sql, params = []) => {
     if (sql.startsWith('SET LOCAL')) return [];
     if (sql.includes('FROM "jarvis_rm".job_posting_requests r')) {
       if (!sql.includes("x.status = 'in_progress'")) return [];
-      return [{ id: 'row-3', request_no: 'OPL6905033', created_at: '2026-11-09T01:59:00Z', next_at: null }];
+      return [{ id: 'row-3', request_no: 'OPL6905033', notes, created_at: '2026-11-09T01:59:00Z', next_at: null }];
     }
     if (sql.includes('FROM "so_autopost_apiscraper".post_run_queue')) {
       return [{ run_id: 'run_mw8mww7rw2jnjc', status: 'completed', error: null, finished_at: finishedAt }];
     }
-    if (sql.includes('AS n')) return [{ n: 0, clicked }];
+    if (sql.includes('AS n')) return [{ n: links, clicked }];
     if (sql.includes('FROM "so_autopost_apiscraper".run_logs l')) {
       return [{ group_id: '433203029287064', group_name: 'หางานขับรถ', level: 'success', message: 'โพสต์สำเร็จ' }];
     }
@@ -94,11 +94,48 @@ function fakeDbClicked({ finishedAt, clicked = 1 }) {
   return { rowsOf, updates };
 }
 
-test('กดโพสต์แล้วแต่ยังไม่มีลิงก์ ภายใน 24 ชม. → ยังไม่เปลี่ยน (ไม่นับสำเร็จ ไม่ตีกลับ)', async () => {
-  const db = fakeDbClicked({ finishedAt: new Date(Date.now() - 3_600_000).toISOString() });
-  const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
-  assert.deepEqual(r, { posted: [], rejected: [] });
-  assert.equal(db.updates.length, 0);
+/**
+ * 11 ธ.ค. 2569: OPL6908027 / OPL6905114 กดโพสต์แล้วหาโพสต์ไม่เจอ ใบค้าง "กำลังทำ" โน้ตว่าง 2 ชม. คนสั่งไม่รู้ว่ารออะไร
+ * ภายใน 24 ชม. ยังไม่ตัดสิน (แอดมินอนุมัติทีหลังได้) แต่โน้ตต้องบอกตรง ๆ ว่ารออะไร ถึงเมื่อไร
+ */
+test('กดโพสต์แล้วแต่ยังไม่มีลิงก์ ภายใน 24 ชม. → สถานะคงเดิม (ไม่นับสำเร็จ ไม่ตีกลับ) แต่โน้ตบอกว่ารอยืนยันถึงเมื่อไร', async () => {
+  const finished = Date.parse('2026-12-11T01:35:00Z');
+  const realNow = Date.now;
+  Date.now = () => finished + 2 * 3_600_000;
+  try {
+    const db = fakeDbClicked({ finishedAt: new Date(finished).toISOString() });
+    const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+    assert.deepEqual(r, { posted: [], rejected: [], pending: ['OPL6905033'] });
+    assert.equal(db.updates.length, 1);
+    assert.equal(db.updates[0].status, 'in_progress');
+    assert.equal(db.updates[0].from, 'in_progress');
+    assert.equal(db.updates[0].note, unconfirmedNote(1, finished + 24 * 3_600_000));
+    assert.match(db.updates[0].note, /^รอยืนยันโพสต์: กดโพสต์แล้ว 1 กลุ่ม แต่ยังหาโพสต์ในกลุ่มไม่เจอ .*ระบบหาต่อถึง 12 ธ\.ค\. 08:35 ถ้ายังไม่เจอจะตีกลับ$/);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('โน้ตรอยืนยันเขียนไว้แล้ว ค่าเดิม → ไม่เขียนซ้ำทุกรอบ · โน้ตที่คนพิมพ์เอง → ไม่ทับ', async () => {
+  const finishedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const same = unconfirmedNote(1, Date.parse(finishedAt) + 24 * 3_600_000);
+  const a = fakeDbClicked({ finishedAt, notes: same });
+  await syncJarvisPostOrders(a.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.equal(a.updates.length, 0);
+  const b = fakeDbClicked({ finishedAt, notes: 'ลูกค้าขอเลื่อนประกาศ' });
+  await syncJarvisPostOrders(b.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.equal(b.updates.length, 0);
+});
+
+test('เจอโพสต์ทีหลัง → posted และล้างโน้ตรอยืนยันของระบบ (โน้ตที่คนพิมพ์เองคงไว้)', async () => {
+  const finishedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const a = fakeDbClicked({ finishedAt, links: 1, notes: unconfirmedNote(1, Date.now()) });
+  const r = await syncJarvisPostOrders(a.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.deepEqual(r.posted, ['OPL6905033']);
+  assert.deepEqual(a.updates[0], { id: 'row-3', status: 'posted', note: '', from: 'in_progress' });
+  const b = fakeDbClicked({ finishedAt, links: 1, notes: 'ลูกค้าขอเลื่อนประกาศ' });
+  await syncJarvisPostOrders(b.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
+  assert.equal(b.updates[0].note, null);
 });
 
 test('กดโพสต์แล้วหาลิงก์ไม่เจอเกิน 24 ชม. → ตีกลับ บอกว่ากดโพสต์แล้วกี่กลุ่ม', async () => {
@@ -155,7 +192,7 @@ test('ใบปิดแล้ว: คำสั่งเดียว เฉพ�
 test('ใบ posted ที่ตอนนี้ไม่มีลิงก์ของรอบตัวเอง รอบจบเกิน 24 ชม. → ตีกลับ บอกเหตุ', async () => {
   const db = fakeDbClosed([posted()]);
   const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
-  assert.deepEqual(r, { posted: [], rejected: ['SQ6909013'] });
+  assert.deepEqual(r, { posted: [], rejected: ['SQ6909013'], pending: [] });
   assert.equal(db.updates[0].from, 'posted');
   assert.equal(db.updates[0].status, 'rejected');
   assert.match(db.updates[0].note, /^ตีกลับ: ตรวจซ้ำแล้วไม่มีลิงก์โพสต์ของใบนี้สักกลุ่ม · กดโพสต์แล้ว 5 กลุ่ม/);
@@ -175,7 +212,7 @@ test('ใบ posted ไม่เคยกดโพสต์สำเร็จส
 test('ใบที่ระบบนี้ตีกลับ แล้วเจอลิงก์ทีหลัง → posted เปลี่ยนหมายเหตุ', async () => {
   const db = fakeDbClosed([rejected()]);
   const r = await syncJarvisPostOrders(db.rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
-  assert.deepEqual(r, { posted: ['OPL6911018'], rejected: [] });
+  assert.deepEqual(r, { posted: ['OPL6911018'], rejected: [], pending: [] });
   assert.deepEqual(db.updates[0], {
     id: '6f1c2a0e-2222-4c5e-9d1a-2b7f0c9e1a02', status: 'posted',
     note: 'ตรวจซ้ำหลังตีกลับ: เจอโพสต์ในกลุ่มภายหลัง 1 กลุ่ม', from: 'rejected',
@@ -207,7 +244,7 @@ test('ตั้งเวลารอล็อกก่อนอ่าน แล�
     throw new Error(`unexpected sql: ${sql.slice(0, 60)}`);
   };
   const r = await syncJarvisPostOrders(rowsOf, { autopostSchema: 'so_autopost_apiscraper' });
-  assert.deepEqual(r, { posted: ['OPL6912001'], rejected: ['SQ6909013'] });
+  assert.deepEqual(r, { posted: ['OPL6912001'], rejected: ['SQ6909013'], pending: [] });
   assert.deepEqual(order, [
     "SET LOCAL lock_timeout = '3s'", "SET LOCAL statement_timeout = '60s'",
     'read-open', 'read-runs', 'read-evidence', 'read-closed', 'UPDATE', 'UPDATE',
