@@ -355,9 +355,12 @@ export function postRoundFailureReason(latestRun, attempts) {
   const parts = [];
   if (latestRun.status === 'failed') {
     const err = String(latestRun.error ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? '';
+    // ข้อความ error ดิบของเครื่องห้ามขึ้นใบ Jarvis ตรง ๆ: มีที่อยู่ฐาน/IP ภายใน (11 ธ.ค. 2569 "connect ETIMEDOUT <ip>:5432")
     const why = /WORKER_POST_JOB_MAX_MS|stale_running/i.test(err)
       ? 'ใช้เวลานานเกินกำหนด เครื่องหยุดงานนี้'
-      : err.slice(0, 200) || 'ไม่ทราบสาเหตุ';
+      : /ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|Connection terminated|connect(?:ion)? timeout/i.test(err)
+        ? 'เครื่องโพสต์ต่อเครือข่ายไม่ได้ชั่วคราว สั่งใหม่ได้'
+        : err.replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'ไม่ทราบสาเหตุ';
     parts.push(`รอบโพสต์หยุดก่อนจบ (${why})`);
   }
   const failed = new Map();

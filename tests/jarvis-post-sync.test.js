@@ -372,3 +372,16 @@ test('ใบ posted ที่บางกลุ่มรอยืนยัน / 
   assert.equal(closedRowFix({ ...row, planned: 2, unconfirmed_groups: 0 }, now), null);
   assert.equal(closedRowFix({ ...row, notes: 'ลูกค้าขอเลื่อนประกาศ' }, now), null);
 });
+
+// 11 ธ.ค. 2569: ใบ Jarvis ขึ้น "รอบโพสต์หยุดก่อนจบ (connect ETIMEDOUT <ip>:5432)" — error ดิบมีที่อยู่ภายใน คนสั่งอ่านไม่รู้เรื่อง
+test('รอบหยุดเพราะต่อเครือข่ายไม่ได้ → โน้ตเป็นคำคน ไม่มี IP', () => {
+  const reason = postRoundFailureReason({ status: 'failed', error: 'connect ETIMEDOUT 10.20.30.40:5432\nขั้นสุดท้ายก่อนหยุด:\n[profile] เปิดโปรไฟล์' }, []);
+  assert.match(reason, /^รอบโพสต์หยุดก่อนจบ \(เครื่องโพสต์ต่อเครือข่ายไม่ได้ชั่วคราว สั่งใหม่ได้\)/);
+  assert.doesNotMatch(reason, /\d+\.\d+\.\d+\.\d+|5432|ETIMEDOUT/);
+});
+
+test('error แบบอื่นที่มี IP ปน → ตัด IP ออก', () => {
+  const reason = postRoundFailureReason({ status: 'failed', error: 'upstream 10.20.30.40:8080 ตอบผิดรูปแบบ' }, []);
+  assert.doesNotMatch(reason, /10\.20\.30\.40/);
+  assert.match(reason, /upstream ตอบผิดรูปแบบ/);
+});
