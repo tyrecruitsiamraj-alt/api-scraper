@@ -26,15 +26,21 @@ export const dynamic = 'force-dynamic';
 /** ให้ Vercel รอได้พอถ้า DB ช้า — แต่หน้านี้ต้องเบา ไม่ดึงคลังกลุ่มทั้งก้อน */
 export const maxDuration = 30;
 
-function Count({ label, value, href, tone }: { label: string; value: number; href: string; tone?: 'destructive' | 'warning' }) {
+/** value = null: โหลดไม่ได้ — บอกตรง ๆ ไม่โชว์ 0 */
+function Count({ label, value, href, tone }: { label: string; value: number | null; href: string; tone?: 'destructive' | 'warning' }) {
+  const n = value ?? 0;
   return (
     <Link href={href} className="flex flex-col gap-0.5 rounded-lg border p-3 transition-colors hover:bg-muted/50">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span
-        className={`text-2xl font-semibold tabular-nums ${value > 0 && tone === 'destructive' ? 'text-destructive' : value > 0 && tone === 'warning' ? 'text-warning' : ''}`}
-      >
-        {value}
-      </span>
+      {value === null ? (
+        <span className="text-sm font-medium text-muted-foreground">โหลดไม่ได้ ลองรีเฟรช</span>
+      ) : (
+        <span
+          className={`text-2xl font-semibold tabular-nums ${n > 0 && tone === 'destructive' ? 'text-destructive' : n > 0 && tone === 'warning' ? 'text-warning' : ''}`}
+        >
+          {value}
+        </span>
+      )}
     </Link>
   );
 }
@@ -105,11 +111,13 @@ export default async function OrchestratorPage(props: { searchParams?: Promise<{
   };
   const weekAgo = Date.now() - 7 * 86_400_000;
   const pendingPosts = postOrders.filter((o) => o.jarvis_status === 'pending');
-  const livePosts = postTasks.filter((t) => t.status === 'queued' || t.status === 'running');
-  const problemPosts = postTasks.filter(
+  const postLoadFailed = postTasks === null;
+  const postTaskList = postTasks ?? [];
+  const livePosts = postTaskList.filter((t) => t.status === 'queued' || t.status === 'running');
+  const problemPosts = postTaskList.filter(
     (t) => !livePosts.includes(t) && (t.stage.state === 'failed' || t.counts.failed > 0 || t.counts.not_member > 0) && new Date(t.created_at).getTime() > weekAgo,
   );
-  const postedGroups7d = postTasks
+  const postedGroups7d = postTaskList
     .filter((t) => new Date(t.created_at).getTime() > weekAgo)
     .reduce((n, t) => n + t.counts.posted, 0);
 
@@ -129,7 +137,7 @@ export default async function OrchestratorPage(props: { searchParams?: Promise<{
 
   const live = scrap.working.length > 0 || livePosts.length > 0;
   const nothingToDo =
-    !scrap.waiting && !scrap.attention.length && !pendingPosts.length && !problemPosts.length;
+    !postLoadFailed && !scrap.waiting && !scrap.attention.length && !pendingPosts.length && !problemPosts.length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -181,9 +189,9 @@ export default async function OrchestratorPage(props: { searchParams?: Promise<{
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Count label="Jarvis รอโพสต์" value={pendingPosts.length} href="/autopost/jobs" tone="warning" />
-            <Count label="กำลังโพสต์" value={livePosts.length} href="/autopost/jobs" />
-            <Count label="ติดปัญหา (7 วัน)" value={problemPosts.length} href="/autopost/jobs" tone="destructive" />
-            <Count label="กลุ่มที่โพสต์ได้ (7 วัน)" value={postedGroups7d} href="/autopost/jobs" />
+            <Count label="กำลังโพสต์" value={postLoadFailed ? null : livePosts.length} href="/autopost/jobs" />
+            <Count label="ติดปัญหา (7 วัน)" value={postLoadFailed ? null : problemPosts.length} href="/autopost/jobs" tone="destructive" />
+            <Count label="กลุ่มที่โพสต์ได้ (7 วัน)" value={postLoadFailed ? null : postedGroups7d} href="/autopost/jobs" />
           </CardContent>
         </Card>
       </div>

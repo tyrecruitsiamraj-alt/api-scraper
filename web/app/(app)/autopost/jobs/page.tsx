@@ -172,7 +172,19 @@ async function PendingOrdersSection() {
 
 /** งานโพสต์รายรอบ + ตัวรีเฟรชอัตโนมัติ (รู้จำนวนงานที่กำลังวิ่งจากก้อนนี้) */
 async function TasksSection() {
-  const tasks = await listPostTasks();
+  const loaded = await listPostTasks();
+  if (loaded === null) {
+    return (
+      <section className="flex flex-col gap-3">
+        <AutoRefresh seconds={15} />
+        <h2 className="text-base font-semibold">งานโพสต์ (รายรอบ)</h2>
+        <Alert variant="destructive">
+          <AlertDescription>โหลดงานโพสต์ไม่ได้ ระบบจะลองใหม่เองใน 15 วินาที หรือกดรีเฟรช</AlertDescription>
+        </Alert>
+      </section>
+    );
+  }
+  const tasks = loaded;
   const live = tasks.filter((t) => t.status === 'queued' || t.status === 'running');
   const problem = tasks.filter(
     (t) => !live.includes(t) && (t.stage.state === 'failed' || t.counts.failed > 0 || t.counts.not_member > 0),

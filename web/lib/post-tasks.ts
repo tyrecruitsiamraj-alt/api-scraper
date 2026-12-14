@@ -71,6 +71,7 @@ async function loadTasks(where: string, params: unknown[], limit: number): Promi
   );
   const runIds = rows.map((r) => r.run_id).filter((v): v is string => Boolean(v));
   const assignmentIds = [...new Set(rows.flatMap((r) => (r.assignment_ids ?? []).map(String)))];
+  // ห้ามกลืน error ทีละก้อน: ผลรายกลุ่มหายเงียบ = ยอด "โพสต์ได้" เป็น 0 ทั้งที่โพสต์แล้ว · พังก้อนไหน = ทั้งชุดโหลดไม่ได้
   const [attempts, logs, groups, assignments] = await Promise.all([
     runIds.length
       ? q<AttemptRow>(
@@ -80,16 +81,16 @@ async function loadTasks(where: string, params: unknown[], limit: number): Promi
             AND (group_id IS NOT NULL OR meta->>'kind' = 'plan' OR level = 'error')
           ORDER BY created_at`,
         [runIds],
-      ).catch(() => [])
+      )
       : Promise.resolve([] as AttemptRow[]),
     runIds.length
       ? q<Record<string, unknown>>(
         `SELECT run_id, group_id, post_link, post_status, comment_count, reactions, shares, last_collected_at, created_at
            FROM ${AP}.post_logs WHERE run_id = ANY($1::text[])`,
         [runIds],
-      ).catch(() => [])
+      )
       : Promise.resolve([] as Record<string, unknown>[]),
-    q<{ id: string; name: string; fb_group_id: string }>(`SELECT id, name, fb_group_id FROM ${AP}.groups`).catch(() => []),
+    q<{ id: string; name: string; fb_group_id: string }>(`SELECT id, name, fb_group_id FROM ${AP}.groups`),
     assignmentIds.length
       ? q<{ id: string; job_ids: string[]; group_ids: string[]; title: string | null }>(
         `SELECT a.id, COALESCE(a.job_ids::jsonb, '[]'::jsonb) AS job_ids, COALESCE(a.group_ids::jsonb, '[]'::jsonb) AS group_ids,
@@ -97,7 +98,7 @@ async function loadTasks(where: string, params: unknown[], limit: number): Promi
                   WHERE j.id IN (SELECT jsonb_array_elements_text(COALESCE(a.job_ids::jsonb, '[]'::jsonb)))) AS title
            FROM ${AP}.assignments a WHERE a.id = ANY($1::text[])`,
         [assignmentIds],
-      ).catch(() => [])
+      )
       : Promise.resolve([] as { id: string; job_ids: string[]; group_ids: string[]; title: string | null }[]),
   ]);
   return { rows, attempts, logs, groups, assignments };
@@ -149,11 +150,16 @@ function assemble(data: Awaited<ReturnType<typeof loadTasks>>): PostTask[] {
   });
 }
 
-export async function listPostTasks(limit = 60): Promise<PostTask[]> {
+/**
+ * null = โหลดไม่ได้ (ต่อฐานไม่ทัน ฯลฯ) — หน้าจอต้องบอกว่าโหลดไม่ได้ ห้ามโชว์ 0
+ * (14 ธ.ค. 2569 หน้าแรกขึ้น "ติดปัญหา 0 · กลุ่มที่โพสต์ได้ 0" รีเฟรชแล้วเป็น 12 กับ 21)
+ */
+export async function listPostTasks(limit = 60): Promise<PostTask[] | null> {
   try {
     return assemble(await loadTasks('', [], Math.max(1, Math.min(200, limit))));
-  } catch {
-    return [];
+  } catch (e) {
+    console.error('[post-tasks] โหลดงานโพสต์ไม่ได้', e);
+    return null;
   }
 }
 
