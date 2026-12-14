@@ -218,7 +218,11 @@ export default async function ScrapeTaskDetailPage(
       <Card>
         <CardHeader>
           <CardTitle>ได้คนแล้วเท่าไร</CardTitle>
-          <CardDescription>นับเฉพาะคนที่ไม่ซ้ำในงานนี้</CardDescription>
+          <CardDescription>
+            {task.round_started_at
+              ? `นับเฉพาะคนที่เจอตั้งแต่ Jarvis สั่งรอบล่าสุด ${formatBangkokDateTime(task.round_started_at)}`
+              : 'นับเฉพาะคนที่ไม่ซ้ำในงานนี้'}
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5">

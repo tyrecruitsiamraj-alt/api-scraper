@@ -1774,6 +1774,8 @@ export type TaskRow = {
   assessed_total: number;
   /** Latest real candidate result or queue start. Worker heartbeats do not advance this. */
   last_progress_at: string | null;
+  /** เวลาที่ Jarvis สั่งรอบล่าสุด — ยอดด้านบนนับเฉพาะคนที่เจอตั้งแต่เวลานี้ · null = งานที่สร้างเอง นับทั้งหมด */
+  round_started_at: string | null;
   /** คนสั่ง: คนเปิดคำขอใน Jarvis หรือคนที่สร้างงานเองบนหน้าเว็บ (null = งานเก่าที่ไม่ได้เก็บชื่อ) */
   requested_by: string | null;
 };
@@ -1806,16 +1808,26 @@ export async function listTasks() {
             COALESCE(s.needs_review_count,0)::int AS needs_review_count,
             COALESCE(s.rejected_count,0)::int AS rejected_count,
             COALESCE(s.assessed_total,0)::int AS assessed_total,
+            rd.round_at AS round_started_at,
             GREATEST(s.last_result_at, w.started_at) AS last_progress_at,
             COALESCE(NULLIF(TRIM(jr.requested_by_name), ''), NULLIF(TRIM(t.criteria->>'created_by'), '')) AS requested_by
        FROM scrape_tasks t JOIN connectors c ON c.id = t.connector_id
+       LEFT JOIN LATERAL (
+         -- รอบที่สั่งล่าสุดจาก Jarvis — นับยอดเฉพาะคนที่เจอตั้งแต่รอบนี้ ให้ตรงกับใบ Jarvis และตัวค้น
+         -- (นิยามเดียวกับ taskRoundStart / countTaskCandidates · 14 ธ.ค. 2569 หน้านี้ขึ้น "ครบเป้า 41/20" แต่ Jarvis 13/20)
+         SELECT max(r.created_at) AS round_at
+           FROM "jarvis_rm".job_posting_requests r
+          WHERE t.source_request_no IS NOT NULL AND r.request_no = t.source_request_no
+            AND to_jsonb(r)->>'request_type' = 'scraping'
+       ) rd ON true
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE qualification_status='qualified') AS qualified_count,
                 count(*) FILTER (WHERE qualification_status='needs_review') AS needs_review_count,
                 count(*) FILTER (WHERE qualification_status='rejected') AS rejected_count,
                 count(*) AS assessed_total,
                 max(last_matched_at) AS last_result_at
-           FROM scrape_task_candidates tc WHERE tc.task_id=t.id
+           FROM scrape_task_candidates tc
+          WHERE tc.task_id=t.id AND (rd.round_at IS NULL OR tc.first_matched_at >= rd.round_at)
        ) s ON true
        LEFT JOIN LATERAL (
          SELECT max(COALESCE(started_at, created_at)) AS started_at
@@ -2105,8 +2117,18 @@ export async function taskStatuses() {
                  FROM work_queue w
                 WHERE w.ref_id=t.id::text AND w.type='scrape' AND w.status IN ('queued','running'))
             ) AS last_progress_at
-       FROM scrape_tasks t LEFT JOIN scrape_task_candidates tc ON tc.task_id=t.id
-      GROUP BY t.id`,
+       FROM scrape_tasks t
+       LEFT JOIN LATERAL (
+         -- รอบที่สั่งล่าสุดจาก Jarvis — นับยอดเฉพาะคนที่เจอตั้งแต่รอบนี้ ให้ตรงกับใบ Jarvis และตัวค้น
+         -- (นิยามเดียวกับ taskRoundStart / countTaskCandidates · 14 ธ.ค. 2569 หน้านี้ขึ้น "ครบเป้า 41/20" แต่ Jarvis 13/20)
+         SELECT max(r.created_at) AS round_at
+           FROM "jarvis_rm".job_posting_requests r
+          WHERE t.source_request_no IS NOT NULL AND r.request_no = t.source_request_no
+            AND to_jsonb(r)->>'request_type' = 'scraping'
+       ) rd ON true
+       LEFT JOIN scrape_task_candidates tc
+         ON tc.task_id=t.id AND (rd.round_at IS NULL OR tc.first_matched_at >= rd.round_at)
+      GROUP BY t.id, rd.round_at`,
   );
 }
 
