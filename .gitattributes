@@ -4,3 +4,7 @@
 
 # คงไบต์เดิมของแผง Worker รวม UTF-8 BOM (PS 5.1 ต้องมี BOM)
 scripts/so-worker-control.ps1 -text
+
+# ชุดติดตั้ง Autopost (Windows): คงไบต์เดิม — .ps1 ต้องมี BOM · .bat/.cmd ต้องเป็น CRLF
+scripts/autopost-kit/** -text
+/ทำชุดติดตั้ง-Autopost.bat -text

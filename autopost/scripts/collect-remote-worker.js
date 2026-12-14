@@ -68,6 +68,8 @@ if (!TOKEN) {
 }
 
 const workerId = `${os.hostname()}-${process.pid}`;
+/** ชื่อเครื่องเดียวกับตัวโพสต์ — บัญชีผูกเครื่องไว้ ให้เครื่องนั้นเก็บคอมเมนต์เท่านั้น */
+const workerName = String(process.env.WORKER_NAME || os.hostname()).trim();
 let activeJobs = 0;
 let claiming = false;
 
@@ -374,7 +376,7 @@ async function tick() {
   claiming = true;
   try {
     while (activeJobs < CONCURRENCY) {
-      const claimed = await callApi('/api/worker/collect/claim', { worker_id: workerId });
+      const claimed = await callApi('/api/worker/collect/claim', { worker_id: workerId, worker_name: workerName });
       const job = claimed?.job || null;
       if (!job) break;
       processJob(job).catch((e) => console.error(`[collect-worker] unhandled process job error: ${e.message || e}`));
@@ -417,3 +419,6 @@ setInterval(tick, INTERVAL_MS);
 releaseOrphansOnce().then(() => tick());
 setInterval(tickAutoDailySchedule, 60_000);
 tickAutoDailySchedule();
+
+// เครื่องที่ลงด้วยชุดติดตั้ง: ตัวโพสต์ดึงโค้ดใหม่แล้ว ตัวนี้ว่างเมื่อไรก็เปิดตัวเองใหม่ (autopost/server/auto-update.js)
+require('../server/auto-update').startAutoUpdate({ label: 'collect-worker', pull: false, isIdle: () => activeJobs === 0 && !autoCollectRunning });

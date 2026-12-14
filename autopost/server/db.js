@@ -3388,12 +3388,18 @@ async function enqueueRecentCollectJobs({ start_date, end_date, requested_by = '
   return { queued, skipped };
 }
 
-async function claimNextCollectRunJob(workerId, runId) {
+/**
+ * @param {string|null} workerName ชื่อเครื่อง (WORKER_NAME) — บัญชีที่ผูกเครื่องไว้ ให้เครื่องนั้นเก็บคอมเมนต์เท่านั้น
+ *   (เจ้าของ 14 ธ.ค. 2569 ลง Autopost ให้ทุกคน "บัญชีที่ผูกเครื่องใครเครื่องมัน" · เดิมเครื่องไหนก็หยิบได้ = บัญชีเปิดข้ามเครื่อง)
+ *   ไม่ส่งชื่อ (worker รุ่นเก่า) = หยิบได้ทุกบัญชีเหมือนเดิม
+ */
+async function claimNextCollectRunJob(workerId, runId, workerName = null) {
   await ensureCollectRunQueueTable();
   await ensureVerificationColumns();
   await ensureUsersPostControlColumns();
   const wid = String(workerId || '').trim() || 'worker';
   const rid = String(runId || '').trim() || null;
+  const wname = String(workerName || '').trim() || null;
   const { rows } = await query(
     `WITH next AS (
        SELECT c.id
@@ -3423,6 +3429,11 @@ async function claimNextCollectRunJob(workerId, runId) {
          AND NOT EXISTS (
            SELECT 1 FROM users u WHERE u.id = c.user_id AND u.paused_until > NOW()
          )
+         /** บัญชีผูกเครื่องไว้ = เครื่องนั้นเก็บเท่านั้น (เหมือนงานโพสต์) */
+         AND ($3::text IS NULL OR NOT EXISTS (
+           SELECT 1 FROM users u
+            WHERE u.id = c.user_id AND NULLIF(TRIM(u.preferred_worker), '') IS NOT NULL AND u.preferred_worker <> $3::text
+         ))
        ORDER BY c.created_at ASC
        LIMIT 1
        FOR UPDATE OF c SKIP LOCKED
@@ -3437,7 +3448,7 @@ async function claimNextCollectRunJob(workerId, runId) {
      FROM next
      WHERE q.id = next.id
      RETURNING q.*`,
-    [wid, rid]
+    [wid, rid, wname]
   );
   if (rows.length === 0) return null;
   return rows[0];

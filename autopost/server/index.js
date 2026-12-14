@@ -1807,7 +1807,7 @@ app.post('/api/worker/collect/claim', async (req, res) => {
     if (!requirePostWorkerToken(req, res)) return;
     const workerId = String(req.body?.worker_id || req.get('x-worker-id') || '').trim() || 'worker';
     const runId = `collect_${db.generateRunId()}`;
-    const job = await db.claimNextCollectRunJob(workerId, runId);
+    const job = await db.claimNextCollectRunJob(workerId, runId, String(req.body?.worker_name || '').trim() || null);
     if (!job) return res.json({ ok: true, job: null });
     const user_id = String(job.user_id || '').trim();
     const post_log_ids = Array.isArray(job.post_log_ids) ? job.post_log_ids.map(String).filter(Boolean) : [];

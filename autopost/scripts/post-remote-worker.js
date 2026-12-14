@@ -488,5 +488,8 @@ async function autoEnqueueGroupCheck() {
 setInterval(autoEnqueueGroupCheck, 60_000);
 autoEnqueueGroupCheck();
 
+// เครื่องที่ลงด้วยชุดติดตั้ง (WORKER_AUTO_UPDATE=1): ว่างแล้วมีโค้ดใหม่ = ดึงมาแล้วเปิดตัวเองใหม่ (autopost/server/auto-update.js)
+require('../server/auto-update').startAutoUpdate({ label: 'post-worker', pull: true, isIdle: () => activeJobs === 0 });
+
 setInterval(tick, INTERVAL_MS);
 releaseOrphansOnce().then(() => tick());

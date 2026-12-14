@@ -125,7 +125,7 @@ function createLocalWorkerApi({ db, workerId, workerName = null, env = process.e
     async '/api/worker/collect/claim'(body) {
       const wid = idOf(body);
       const runId = `collect_${db.generateRunId()}`;
-      const job = await db.claimNextCollectRunJob(wid, runId);
+      const job = await db.claimNextCollectRunJob(wid, runId, body?.worker_name || null);
       if (!job) return { ok: true, job: null };
       const userId = String(job.user_id || '').trim();
       const postLogIds = Array.isArray(job.post_log_ids) ? job.post_log_ids.map(String).filter(Boolean) : [];
