@@ -12,10 +12,14 @@ const { buildAutoReply } = require('../server/comment-leads');
 
 const caption = 'รับสมัครพนักงานขับรถ Valet parking\nโทรติดต่อ : 0613866408 (คุณหมิว)\nหรือสมัครงานได้ที่ : https://jarvis.example/apply/p/4hpb57s';
 
-test('ข้อความตั้งต้นให้ผลเหมือนข้อความที่บอทใช้มาตั้งแต่ 22 ต.ค.', () => {
+test('ข้อความตั้งต้น: คนฝากเบอร์ได้ลิงก์ให้กรอกข้อมูลครบ (14 ธ.ค. 2569) · คนสนใจเหมือนเดิม', () => {
   assert.equal(
-    buildAutoReply({ kind: 'phone', name: 'Somchai Jaidee' }),
-    'ขอบคุณ คุณSomchaiค่ะ ได้รับเบอร์แล้ว เจ้าหน้าที่จะติดต่อกลับเร็ว ๆ นี้ค่ะ',
+    buildAutoReply({ kind: 'phone', name: 'Somchai Jaidee', caption }),
+    [
+      'ขอบคุณ คุณSomchaiค่ะ ได้รับเบอร์แล้ว',
+      'รบกวนกรอกชื่อ-นามสกุล อายุ ที่อยู่ ที่ https://jarvis.example/apply/p/4hpb57s',
+      'เจ้าหน้าที่จะติดต่อกลับเร็ว ๆ นี้ค่ะ',
+    ].join('\n'),
   );
   assert.equal(
     buildAutoReply({ kind: 'interest', name: 'Somchai Jaidee', caption, position: 'พนักงานขับรถ' }),
@@ -34,7 +38,7 @@ test('คำแทนที่ไม่มีค่า: ชื่อตัดอ
     text,
     ['สวัสดีค่ะ ขอบคุณที่สนใจงานนี้ค่ะ', 'โทร 0812345678', 'หรือฝากเบอร์ไว้ในคอมเมนต์ เจ้าหน้าที่จะโทรกลับค่ะ'].join('\n'),
   );
-  assert.equal(renderReply(DEFAULT_REPLY_TEMPLATES.phone, replyValues({ name: '' })), 'ขอบคุณค่ะ ได้รับเบอร์แล้ว เจ้าหน้าที่จะติดต่อกลับเร็ว ๆ นี้ค่ะ');
+  assert.equal(renderReply(DEFAULT_REPLY_TEMPLATES.phone, replyValues({ name: '' })), 'ขอบคุณค่ะ ได้รับเบอร์แล้ว\nเจ้าหน้าที่จะติดต่อกลับเร็ว ๆ นี้ค่ะ');
 });
 
 test('ข้อความว่าง = ไม่ตอบเอง ส่งให้คนตอบ', () => {
@@ -62,7 +66,11 @@ test('สร้างตาราง + ใส่ข้อความตั้�
   };
   await ensureReplyTemplates(db, '"ap".comment_reply_templates');
   assert.match(calls[0].sql, /CREATE TABLE IF NOT EXISTS "ap"\.comment_reply_templates/);
-  assert.equal(calls.filter((c) => /ON CONFLICT \(kind\) DO NOTHING/.test(c.sql)).length, 2);
+  assert.equal(calls.filter((c) => /ON CONFLICT \(kind\) DO NOTHING/.test(c.sql)).length, 4);
+  // คนฝากเบอร์: เปลี่ยนเฉพาะแถวที่ยังเป็นข้อความเดิม ไม่ทับที่ทีมแก้
+  const upgrade = calls.find((c) => /^UPDATE/.test(c.sql));
+  assert.match(upgrade.sql, /WHERE kind = 'phone' AND body = \$2/);
+  assert.equal(upgrade.params[1], 'ขอบคุณ {ชื่อ}ค่ะ ได้รับเบอร์แล้ว เจ้าหน้าที่จะติดต่อกลับเร็ว ๆ นี้ค่ะ');
   const t = await loadReplyTemplates(db);
   assert.equal(t.phone, 'แก้แล้ว');
   assert.equal(t.interest, DEFAULT_REPLY_TEMPLATES.interest);

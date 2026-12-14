@@ -19,7 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 export const dynamic = 'force-dynamic';
 
-const KIND_LABEL: Record<string, string> = { phone: 'ฝากเบอร์', interest: 'สนใจ', question: 'คำถาม', other: 'อื่น ๆ' };
+const KIND_LABEL: Record<string, string> = { phone: 'ฝากเบอร์', interest: 'สนใจ', question: 'คำถาม', other: 'อื่น ๆ', abusive: 'ด่า (ไม่ตอบ)' };
 
 function thaiTime(value: string | null): string {
   if (!value) return '-';

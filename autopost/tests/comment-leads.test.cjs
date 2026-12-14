@@ -26,6 +26,15 @@ test('classifyComment sorts phone, interest, question and other', () => {
   assert.equal(classifyComment('   '), 'other');
 });
 
+test('คอมเมนต์ด่า/กล่าวหาว่าหลอก = abusive (บอทไม่ตอบ) · คำปกติที่มีคำซ้อนไม่โดน (14 ธ.ค. 2569)', () => {
+  for (const t of ['หลอกลวงชัด ๆ', 'มิจฉาชีพ', 'ไอ้ควาย', 'แม่งเอ้ย', 'กูไม่เชื่อ', 'scam']) assert.equal(classifyComment(t), 'abusive', t);
+  assert.equal(classifyComment('อยู่บ้านใกล้ สนใจครับ'), 'other');
+  assert.equal(classifyComment('กู้ยืมได้ไหม'), 'question');
+  assert.equal(classifyComment('สัดส่วนงานเป็นยังไง'), 'question');
+  assert.equal(classifyComment('ไกลห่างกี่กิโล'), 'question');
+  assert.equal(buildAutoReply({ kind: 'abusive', name: 'A', caption }), null);
+});
+
 test('contactFromCaption picks the apply link, phone and contact name', () => {
   assert.deepEqual(contactFromCaption(caption), {
     link: 'https://jarvis.example/apply/p/4hpb57s',
@@ -34,14 +43,20 @@ test('contactFromCaption picks the apply link, phone and contact name', () => {
   });
 });
 
-test('buildAutoReply answers only phone and interest comments', () => {
+test('buildAutoReply ตอบทุกแบบพร้อมลิงก์สมัคร · คำถาม/อื่น ไม่มีลิงก์หรืออ่านข้อความไม่ได้ = ให้คนตอบ', () => {
   const interest = buildAutoReply({ kind: 'interest', name: 'Somchai Jaidee', caption, position: 'พนักงานขับรถ Valet parking' });
   assert.match(interest, /คุณSomchai/);
   assert.match(interest, /https:\/\/jarvis\.example\/apply\/p\/4hpb57s/);
   assert.match(interest, /0613866408 \(คุณหมิว\)/);
-  assert.match(buildAutoReply({ kind: 'phone', name: 'A B' }), /ได้รับเบอร์แล้ว/);
-  assert.equal(buildAutoReply({ kind: 'question', name: 'A', caption }), null);
-  assert.equal(buildAutoReply({ kind: 'other', name: 'A', caption }), null);
+  const phone = buildAutoReply({ kind: 'phone', name: 'A B', caption });
+  assert.match(phone, /ได้รับเบอร์แล้ว/);
+  assert.match(phone, /กรอกชื่อ-นามสกุล อายุ ที่อยู่ ที่ https:\/\/jarvis\.example\/apply\/p\/4hpb57s/);
+  assert.match(buildAutoReply({ kind: 'phone', name: 'A B' }), /^ขอบคุณ คุณA ได้รับเบอร์แล้ว|ได้รับเบอร์แล้ว/);
+  assert.doesNotMatch(buildAutoReply({ kind: 'phone', name: 'A B' }), /กรอกชื่อ/);
+  assert.match(buildAutoReply({ kind: 'question', name: 'A', caption, text: 'รับผู้หญิงไหม' }), /สมัครได้ที่ https:/);
+  assert.match(buildAutoReply({ kind: 'other', name: 'A', caption, text: 'เคยทำมา 5 ปี' }), /กรอกชื่อ-นามสกุล อายุ ที่อยู่/);
+  assert.equal(buildAutoReply({ kind: 'question', name: 'A', caption: 'ไม่มีลิงก์' }), null);
+  assert.equal(buildAutoReply({ kind: 'other', name: 'A', caption, text: '' }), null);
 });
 
 test('requestNoFromJobId and commentKey', () => {
@@ -52,7 +67,7 @@ test('requestNoFromJobId and commentKey', () => {
   assert.match(commentKey({ name: 'A', text: 'สนใจ' }, 'p'), /^h:[0-9a-f]{40}$/);
 });
 
-test('saveComments marks questions for a human and queues template replies', async () => {
+test('saveComments ตอบคำถามด้วยลิงก์สมัคร และจัดคิวคำตอบ', async () => {
   const rows = [];
   const db = {
     async query(sql, params) {
@@ -76,9 +91,10 @@ test('saveComments marks questions for a human and queues template replies', asy
   ]);
   assert.equal(out.length, 3);
   assert.equal(out[0].request_no, 'LBM6903001');
-  assert.equal(out.find((r) => r.commenter_name === 'Malee K').needs_human, true);
+  assert.equal(out.find((r) => r.commenter_name === 'Malee K').needs_human, false);
+  assert.match(out.find((r) => r.commenter_name === 'Malee K').reply_text, /สมัครได้ที่ https:/);
   assert.equal(out.find((r) => r.commenter_name === 'Dang P').phone, '0812345678');
-  assert.equal(pendingReplies(out).length, 2);
+  assert.equal(pendingReplies(out).length, 3);
 });
 
 test('saveComments uses the wording the team saved, and an empty wording leaves it for a person', async () => {

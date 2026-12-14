@@ -170,7 +170,7 @@ export async function requestAiCall(ids: string[], by: string | null): Promise<{
 
 const TEMPLATES_TABLE = `${AP}.comment_reply_templates`;
 
-export type ReplyKind = 'phone' | 'interest';
+export type ReplyKind = 'phone' | 'interest' | 'question' | 'other';
 
 export type ReplyTemplateView = {
   kind: ReplyKind;

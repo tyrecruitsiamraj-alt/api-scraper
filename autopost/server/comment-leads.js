@@ -9,7 +9,7 @@
  */
 
 const crypto = require('crypto');
-const { DEFAULT_REPLY_TEMPLATES, ensureReplyTemplates, loadReplyTemplates, renderReply, replyValues } = require('./comment-reply-templates');
+const { DEFAULT_REPLY_TEMPLATES, REPLY_KINDS, ensureReplyTemplates, loadReplyTemplates, renderReply, replyValues } = require('./comment-reply-templates');
 
 const TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS comment_leads (
@@ -74,10 +74,18 @@ const QUESTION_RE =
 const INTEREST_RE = /^(สนใจ|สนใจค่ะ|สนใจครับ|สนใจคะ|สนใจจ้า|สนใจงาน|สนใจครับผม|interested|ส่งแล้ว|ทักแล้ว|ขอ|ขอค่ะ|ขอครับ|\.|\.\.|\+1|ดัน|up)[\s!.~ๆ]*$/iu;
 
 /**
- * @returns {'phone'|'interest'|'question'|'other'}
+ * คอมเมนต์ด่า/หยาบ/กล่าวหาว่าหลอก — บอทไม่ตอบ (เจ้าของ 14 ธ.ค. 2569 "เว้นแต่คนเม้นด่า")
+ * กันคำที่ซ้อนในคำปกติ: กู้ (กู) · บ้าน (บ้า ไม่นับ) · ห่าง (ห่า) · หีบ (หี) · สัดส่วน (สัด)
+ */
+const ABUSIVE_RE =
+  /ควย|เหี้ย|เหี้ยม|สัส|สัด(?!ส่วน)|ไอ้สัตว์|อีสัตว์|อีดอก|ดอกทอง|เย็ด|หี(?!บ)|แตด|มึง|กู(?![่-๋])|ห่า(?!ง)|ระยำ|ชาติชั่ว|ส้นตีน|ตีน|แม่ง|ควาย|โง่|ไอ้เวร|อีเวร|เลว|โกง|หลอกลวง|หลอกเงิน|หลอกคน|มิจฉาชีพ|มิจฉา|ต้มตุ๋น|แก๊งคอล|\bscam\b|\bfuck|\bshit\b/iu;
+
+/**
+ * @returns {'abusive'|'phone'|'interest'|'question'|'other'}
  */
 function classifyComment(text) {
   const t = String(text || '').trim();
+  if (ABUSIVE_RE.test(t)) return 'abusive';
   if (phonesIn(t).length) return 'phone';
   if (QUESTION_RE.test(t)) return 'question';
   // ไม่มีข้อความ (สติกเกอร์/รูป หรืออ่านคอมเมนต์ไม่ออก) — ไม่ตอบเอง ให้คนดู
@@ -97,12 +105,16 @@ function contactFromCaption(caption) {
 }
 
 /**
- * ข้อความตอบตามแม่แบบที่ทีมตั้งไว้ (comment-reply-templates.js) — คืน null เมื่อไม่ควรตอบเอง
- * (คำถาม/ข้อความอื่น หรือทีมเว้นข้อความว่างไว้ = ให้คนตอบ)
+ * ข้อความตอบตามแม่แบบที่ทีมตั้งไว้ (comment-reply-templates.js) — คืน null เมื่อไม่ควรตอบเอง (ให้คนตอบ)
+ * - คนด่า: ไม่ตอบ · ทีมเว้นข้อความว่าง: ไม่ตอบ
+ * - คำถาม/คอมเมนต์อื่น: ตอบเมื่อโพสต์มีลิงก์สมัครเท่านั้น (ไม่มีลิงก์ = เหลือแค่คำทักทาย ให้คนตอบดีกว่า)
+ * - คอมเมนต์ที่อ่านข้อความไม่ได้ (สติกเกอร์/รูป): ไม่ตอบ — ไม่รู้ว่าเขาส่งอะไรมา
  */
-function buildAutoReply({ kind, name, caption, position }, templates = DEFAULT_REPLY_TEMPLATES) {
-  if (kind !== 'phone' && kind !== 'interest') return null;
+function buildAutoReply({ kind, name, caption, position, text }, templates = DEFAULT_REPLY_TEMPLATES) {
+  if (!REPLY_KINDS.includes(kind)) return null;
   const { link, phone, contactName } = contactFromCaption(caption);
+  if ((kind === 'question' || kind === 'other') && !link) return null;
+  if (kind === 'other' && text !== undefined && !String(text || '').trim()) return null;
   return renderReply(templates[kind], replyValues({ name, position, link, phone, contactName }));
 }
 
@@ -130,22 +142,29 @@ function newId() {
  * @param {{ post_log_id: string, post_link: string, job_id?: string, group_id?: string, user_id?: string, caption?: string, position?: string }} post
  * @param {Array<{ name: string, text: string, commentUrl?: string|null, profileUrl?: string|null }>} comments
  */
+const FILL_PENDING = `comment_leads.reply_text IS NULL AND comment_leads.replied_at IS NULL
+           AND comment_leads.needs_human AND EXCLUDED.reply_text IS NOT NULL`;
+
 async function saveComments(db, post, comments) {
   const requestNo = requestNoFromJobId(post.job_id);
   const templates = await loadReplyTemplates(db);
   for (const c of comments) {
     const kind = classifyComment(c.text);
-    const reply = buildAutoReply({ kind, name: c.name, caption: post.caption, position: post.position }, templates);
+    const reply = buildAutoReply({ kind, name: c.name, caption: post.caption, position: post.position, text: c.text }, templates);
     await db.query(
       `INSERT INTO comment_leads (id, comment_key, post_log_id, user_id, job_id, group_id, request_no, post_link,
           comment_url, commenter_name, commenter_profile_url, comment_text, phone, kind, needs_human, reply_text, reply_source)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-       ON CONFLICT (comment_key) DO UPDATE SET last_seen_at = now()`,
+       ON CONFLICT (comment_key) DO UPDATE SET last_seen_at = now(),
+         -- คอมเมนต์เดิมที่ยังรอคนตอบ (ยังไม่มีคำตอบ ไม่มีใครกดไม่ต้องตอบ) ได้คำตอบลิงก์สมัครตามกติกาใหม่ (14 ธ.ค. 2569)
+         reply_text = CASE WHEN ${FILL_PENDING} THEN EXCLUDED.reply_text ELSE comment_leads.reply_text END,
+         reply_source = CASE WHEN ${FILL_PENDING} THEN EXCLUDED.reply_source ELSE comment_leads.reply_source END,
+         needs_human = CASE WHEN ${FILL_PENDING} THEN false ELSE comment_leads.needs_human END`,
       [
         newId(), commentKey(c, post.post_link), post.post_log_id || null, post.user_id || null, post.job_id || null,
         post.group_id || null, requestNo, post.post_link, c.commentUrl || null, String(c.name || '').slice(0, 200),
         c.profileUrl || null, String(c.text || '').slice(0, 2000), phonesIn(c.text)[0] || null, kind,
-        reply === null, reply, reply === null ? null : 'auto',
+        reply === null && kind !== 'abusive', reply, reply === null ? null : 'auto',
       ]
     );
   }
