@@ -110,7 +110,7 @@ export function FacebookQuotaPanel({ initialFb }: { initialFb: FacebookQuotaSumm
               ใช้กับทุกบัญชี
             </Button>
             <FieldDescription className="basis-full text-xs">
-              ตั้งได้ไม่เกิน {fb.cap_max} โพสต์ต่อบัญชีต่อวัน นับรวมใบจาก Jarvis และเว้นห่างกันอย่างน้อย 10 นาที (บัญชีใหม่ 20 นาที) เพื่อลดโอกาสโดน Facebook จำกัด · บัญชีใหม่ 2 สัปดาห์แรกระบบเลื่อนฟีดและดูกลุ่มให้วันละรอบ ไม่โพสต์
+              ตั้งได้ถึง {fb.cap_max} โพสต์ต่อบัญชีต่อวัน นับรวมใบจาก Jarvis · แต่ละโพสต์เว้นห่างกันอย่างน้อย 10 นาที (บัญชีใหม่ 20 นาที)
             </FieldDescription>
           </Field>
         </form>

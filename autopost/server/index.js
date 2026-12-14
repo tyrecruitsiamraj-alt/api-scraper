@@ -1619,7 +1619,7 @@ app.get('/api/worker/post/queue-status', async (req, res) => {
     const summary = await db.getPostRunQueueSummary();
     const staleAfter = Math.min(
       24 * 60,
-      Math.max(15, Number(req.query.stale_after_minutes) || Number(process.env.POST_RUN_STALE_MINUTES) || 180)
+      Math.max(15, Number(req.query.stale_after_minutes) || Number(process.env.POST_RUN_STALE_MINUTES) || 600)
     );
     const stale_running = await db.countStaleRunningPostJobs(staleAfter);
     res.json({
@@ -1771,7 +1771,7 @@ app.post('/api/worker/post/sweep-stale', async (req, res) => {
     if (!requirePostWorkerToken(req, res)) return;
     const maxAge = Math.min(
       24 * 60,
-      Math.max(15, Number(req.body?.max_age_minutes) || Number(process.env.POST_RUN_STALE_MINUTES) || 180)
+      Math.max(15, Number(req.body?.max_age_minutes) || Number(process.env.POST_RUN_STALE_MINUTES) || 600)
     );
     const n = await db.failStaleRunningPostJobs(maxAge);
     if (n > 0) {

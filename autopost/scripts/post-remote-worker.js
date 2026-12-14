@@ -347,7 +347,7 @@ console.log(`[post-worker] job max duration ${Math.round(JOB_MAX_MS / 60000)} mi
 const SWEEP_MS = Math.max(60_000, Number(process.env.WORKER_SWEEP_INTERVAL_MS) || 120_000);
 async function sweepStale() {
   try {
-    const maxMin = Math.min(24 * 60, Math.max(15, Number(process.env.POST_RUN_STALE_MINUTES) || 180));
+    const maxMin = Math.min(24 * 60, Math.max(15, Number(process.env.POST_RUN_STALE_MINUTES) || 600));
     const out = await callApi('/api/worker/post/sweep-stale', { max_age_minutes: maxMin });
     if (out.failed_stale_count > 0) {
       console.warn(`[post-worker] sweep-stale: ปิดงานค้าง ${out.failed_stale_count} รายการ (running > ${maxMin} min)`);

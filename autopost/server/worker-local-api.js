@@ -87,7 +87,7 @@ function createLocalWorkerApi({ db, workerId, workerName = null, env = process.e
 
     // = POST /api/worker/post/sweep-stale
     async '/api/worker/post/sweep-stale'(body) {
-      const maxAge = clampMinutes(body?.max_age_minutes || env.POST_RUN_STALE_MINUTES, 180);
+      const maxAge = clampMinutes(body?.max_age_minutes || env.POST_RUN_STALE_MINUTES, 600);
       const n = await db.failStaleRunningPostJobs(maxAge);
       return { ok: true, failed_stale_count: n, max_age_minutes: maxAge };
     },

@@ -5,15 +5,16 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { dailyCapCeiling, baseDailyCapFor, postGapRangeSec, clampGapSec } = require('../autopost/server/post-pacing.js');
 
-// เจ้าของ 8 พ.ย. 2569: ไม่เกิน 8 กลุ่ม/บัญชี/วัน นับรวมใบ Jarvis · เว้นอย่างน้อย 10 นาที
-test('เพดาน 8 ชนะค่าที่ตั้งรายบัญชี (ทุกบัญชีตั้ง 15–20 ไว้)', () => {
-  assert.equal(dailyCapCeiling({}), 8);
-  assert.equal(baseDailyCapFor(15, {}), 8);
-  assert.equal(baseDailyCapFor(20, {}), 8);
-  assert.equal(baseDailyCapFor(5, {}), 5);
-  assert.equal(baseDailyCapFor(null, {}), 8);
-  assert.equal(baseDailyCapFor(null, { POST_DAILY_CAP: '15' }), 8, 'env เดิม 15 ก็ไม่เกินเพดานระบบ');
-  assert.equal(baseDailyCapFor(15, { POST_DAILY_CAP_MAX: '12' }), 12, 'ขยับเพดานระบบได้ด้วย env');
+// เจ้าของ 14 ธ.ค. 2569 "ปล่อยเลยไม่ต้องมี limit": เพดานเหลือค่าที่ตั้งบนหน้าเว็บ ตั้งได้ถึง 50 (เดิมระบบตัดที่ 8)
+test('เพดานต่อวัน = ค่าที่ตั้งรายบัญชี ตั้งได้ถึง 50', () => {
+  assert.equal(dailyCapCeiling({}), 50);
+  assert.equal(baseDailyCapFor(15, {}), 15);
+  assert.equal(baseDailyCapFor(20, {}), 20);
+  assert.equal(baseDailyCapFor(4, {}), 4);
+  assert.equal(baseDailyCapFor(80, {}), 50, 'เกินค่าสูงสุดใช้ 50');
+  assert.equal(baseDailyCapFor(null, {}), 50);
+  assert.equal(baseDailyCapFor(null, { POST_DAILY_CAP: '15' }), 15);
+  assert.equal(baseDailyCapFor(15, { POST_DAILY_CAP_MAX: '12' }), 12, 'ลดค่าสูงสุดได้ด้วย env');
 });
 
 test('เว้นระหว่างโพสต์ไม่ต่ำกว่า 10 นาที · ค่าที่ตั้งยาวกว่านั้นใช้ตามตั้ง', () => {
@@ -79,14 +80,20 @@ test('สุ่มเพดานรายวัน 3..เพดาน: ค่�
   assert.equal(dailyCapForDay(8, 'fb_abc', '2026-11-09', NO_RANDOM), 8);
 });
 
-test('เพดานวันนี้ของบัญชี: บัญชีเก่า 8 · ใหม่ 2 · พ้นพักวันที่ 2 ได้ 2 · รวมแล้วไม่เกินเพดานระบบ', () => {
+test('เพดานวันนี้ของบัญชี: ปกติ = ค่าที่ตั้ง ไม่ลดเอง · POST_SAFETY_RAMP=1 กลับไปใช้ 3 ชั้นเดิม', () => {
   const now = Date.parse('2026-11-12T03:00:00Z');
-  const opts = { env: NO_RANDOM, now };
-  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true }, 40, opts), 8);
-  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15 }, 2, opts), 2);
-  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true, pause_reason: `${PREFIX} x`, paused_until: new Date(now - 1.5 * DAY).toISOString() }, 40, opts), 2);
-  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true, pause_reason: `${PREFIX} x`, paused_until: new Date(now - 0.2 * DAY).toISOString() }, 40, opts), 1);
-  const random = effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true }, 40, { now });
+  const limitedYesterday = { pause_reason: `${PREFIX} x`, paused_until: new Date(now - 0.2 * DAY).toISOString() };
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15 }, 2, { now }), 15, 'บัญชีใหม่ไม่ลดเหลือ 2');
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, ...limitedYesterday }, 40, { now }), 15, 'พ้นพักแล้วไม่ไต่ทีละน้อย');
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true }, 40, { now }), 15, 'ไม่สุ่มลด');
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: null }, 40, { now }), 50);
+
+  const old = { env: { POST_SAFETY_RAMP: '1', POST_DAILY_CAP_MAX: '8', ...NO_RANDOM }, now };
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true }, 40, old), 8);
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15 }, 2, old), 2);
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true, pause_reason: `${PREFIX} x`, paused_until: new Date(now - 1.5 * DAY).toISOString() }, 40, old), 2);
+  assert.equal(effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true, ...limitedYesterday }, 40, old), 1);
+  const random = effectiveDailyCapFor({ id: 'u', daily_cap: 15, skip_warmup: true }, 40, { env: { POST_SAFETY_RAMP: '1', POST_DAILY_CAP_MAX: '8' }, now });
   assert.ok(random >= 3 && random <= 8, String(random));
 });
 

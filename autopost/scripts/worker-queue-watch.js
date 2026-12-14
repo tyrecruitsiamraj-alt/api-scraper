@@ -8,7 +8,7 @@ require('dotenv').config();
 const API_BASE = String(process.env.WORKER_API_BASE || '').replace(/\/$/, '');
 const TOKEN = String(process.env.POST_WORKER_TOKEN || '').trim();
 const POLL_MS = Math.max(15_000, Number(process.env.WORKER_WATCH_POLL_MS) || 45_000);
-const STALE_MIN = Math.min(24 * 60, Math.max(15, Number(process.env.POST_RUN_STALE_MINUTES) || 180));
+const STALE_MIN = Math.min(24 * 60, Math.max(15, Number(process.env.POST_RUN_STALE_MINUTES) || 600));
 /** กี่รอบติดกันที่ queued>0 แต่ running=0 ถึงจะเตือน */
 const IDLE_WARN_ROUNDS = Math.max(3, Number(process.env.WORKER_WATCH_IDLE_ROUNDS) || 5);
 

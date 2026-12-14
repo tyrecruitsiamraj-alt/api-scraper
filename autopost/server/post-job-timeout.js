@@ -22,7 +22,7 @@ function postJobTimeoutMs(groupCount, env = process.env) {
   // ไม่รู้อายุบัญชีตรงนี้ จึงเผื่อช่วงของบัญชีใหม่ · ไม่บวกช่วงเว้น งานจะถูกตัดกลางทาง ("ใช้เวลานานเกินกำหนด")
   const perGroupMs = num(env.WORKER_POST_JOB_MS_PER_GROUP, 5 * MIN + postGapRangeSecFor(null, env).max * 1000);
   const setupMs = num(env.WORKER_POST_JOB_SETUP_MS, 10 * MIN);
-  const staleMin = Math.min(24 * 60, Math.max(15, num(env.POST_RUN_STALE_MINUTES, 180)));
+  const staleMin = Math.min(24 * 60, Math.max(15, num(env.POST_RUN_STALE_MINUTES, 600)));
   // ให้งานจบหรือโดนตัดก่อน sweep-stale ของ server จะปิดว่าค้าง
   const ceilingMs = Math.max(floorMs, (staleMin - 5) * MIN);
   const groups = Math.max(0, Math.floor(num(groupCount, 0)));

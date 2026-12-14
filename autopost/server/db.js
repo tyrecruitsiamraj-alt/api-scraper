@@ -2303,6 +2303,7 @@ async function saveGroupSlug(fbGroupId, slug) {
  * กลุ่มที่บัญชีนี้จะกดเข้าร่วมรอบนี้: รู้แน่แล้วว่ายังไม่เป็นสมาชิก (not_member จากรายชื่อ · visitor โพสต์ได้แต่ยังไม่เข้า · unknown)
  * และไม่ได้กดในกลุ่มนี้มาภายใน 7 วัน · กลุ่มที่ยังไม่มีบัญชีไหนเป็นสมาชิก และกลุ่มที่ยังไม่มีชื่อจริง ก่อน
  */
+/** กลุ่มที่รอบเช็กกลุ่มจะกดเข้าร่วม — เฉพาะกลุ่มฝ่ายเดียวกับบัญชี */
 async function pickGroupsToJoin(userId, limit) {
   const n = Math.max(0, Math.min(10, Math.floor(Number(limit) || 0)));
   if (!userId || n === 0) return [];
@@ -2311,8 +2312,12 @@ async function pickGroupsToJoin(userId, limit) {
     `SELECT g.fb_group_id, g.name
        FROM group_memberships gm
        JOIN groups g ON g.fb_group_id = gm.fb_group_id
+       JOIN users u ON u.id = gm.user_id
       WHERE gm.user_id = $1 AND gm.state IN ('not_member', 'visitor', 'unknown')
         AND (gm.join_tried_at IS NULL OR gm.join_tried_at < NOW() - INTERVAL '7 days')
+        -- เฉพาะกลุ่มฝ่ายเดียวกับบัญชี (เจ้าของ 14 ธ.ค. 2569: บัญชีขับรถไปขอเข้ากลุ่มแม่บ้าน/พนักงานขาย
+        -- 14 วันกดเข้ากลุ่มผิดฝ่าย 97 จาก 168 ครั้ง) · บัญชีที่ยังไม่ได้ตั้งฝ่าย = ไม่กดเข้ากลุ่มไหน
+        AND u.department IS NOT NULL AND g.department = u.department
       ORDER BY (SELECT count(*) FROM group_memberships o WHERE o.fb_group_id = g.fb_group_id AND o.state = 'member') ASC,
                (g.name ~* '^Group\\s+\\d+$') DESC,
                g.created_at ASC

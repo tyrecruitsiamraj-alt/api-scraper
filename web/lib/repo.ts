@@ -35,7 +35,7 @@ if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(AP_SCHEMA)) {
   throw new Error(`AUTOPOST_SCHEMA ไม่ถูกต้อง: ${AP_SCHEMA}`);
 }
 const AP = `"${AP_SCHEMA}"`;
-/** เพดานโพสต์ต่อบัญชีต่อวันของทั้งระบบ (8) — ค่าที่ตั้งรายบัญชีเกินนี้ แสดงและใช้เป็น 8 (autopost/server/post-pacing.js) */
+/** ค่าสูงสุดของเพดานโพสต์ต่อบัญชีต่อวัน (50) — ค่าที่ตั้งรายบัญชีเกินนี้ แสดงและใช้เป็น 50 (autopost/server/post-pacing.js) */
 const FB_CAP = dailyCapCeiling();
 // Worker compatibility is a semantic contract, not a stale Git SHA baked into
 // the Web bundle. A UI-only deploy must not turn an already compatible worker
@@ -4926,7 +4926,7 @@ export async function enqueueApprovedPost(opts: {
        VALUES ($1, $2::jsonb, $3::jsonb, $4)`,
       [assignmentId, JSON.stringify([jobId]), JSON.stringify(selectedGroupIds), userId],
     );
-    // ทุกงานนับเพดานต่อวัน (8 กลุ่ม/บัญชี) ไม่มีงานไหนข้ามเพดาน — autopost/server/post-pacing.js
+    // ทุกงานนับเพดานต่อวันของบัญชี (ค่าที่ตั้งบนหน้าเว็บ) ไม่มีงานไหนข้ามเพดาน — autopost/server/post-pacing.js
     await client.query(
       `INSERT INTO ${AP}.post_run_queue (id, assignment_ids, user_id, status, requested_by, message)
        VALUES ($1, $2::jsonb, $3, 'queued', $4, $5)`,

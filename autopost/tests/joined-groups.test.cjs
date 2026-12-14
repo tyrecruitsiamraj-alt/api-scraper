@@ -54,6 +54,9 @@ test('บันทึกรายชื่อ: อ่านไม่ได้ไ
   assert.match(save, /AND NOT \(group_memberships\.state IN \('pending', 'questions'\)/);
   const pick = db.slice(db.indexOf('async function pickGroupsToJoin'), db.indexOf('async function enqueueDailyGroupCheckJobs'));
   assert.match(pick, /gm\.join_tried_at < NOW\(\) - INTERVAL '7 days'/);
+  // 14 ธ.ค. 2569: บัญชีขับรถ (LBD) ไปขอเข้ากลุ่มแม่บ้าน (LM) / พนักงานขาย (LBA) — กดเฉพาะกลุ่มฝ่ายเดียวกับบัญชี
+  assert.match(pick, /JOIN users u ON u\.id = gm\.user_id/);
+  assert.match(pick, /AND u\.department IS NOT NULL AND g\.department = u\.department/);
   assert.match(db, /COALESCE\(q\.mode, 'post'\) = 'groupcheck' AND \$4::jsonb \? 'groupcheck'/);
   const spec = fs.readFileSync(require.resolve('./facebookGroupCheck.spec.ts'), 'utf8');
   // อ่านรายชื่อไม่ได้ = ไม่กดเข้าร่วม (กันกดกลุ่มที่เป็นสมาชิกอยู่แล้ว)

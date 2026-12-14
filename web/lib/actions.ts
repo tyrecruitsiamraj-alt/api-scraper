@@ -1457,7 +1457,7 @@ export async function setAccountCapAction(formData: FormData) {
 export async function setFacebookDailyCapAction(formData: FormData) {
   await requireSession();
   const cap = Number.parseInt(String(formData.get('dailyCap') ?? ''), 10);
-  // เพดานต่อบัญชี — 1..เพดานระบบ (8) ตั้งเกินไม่ได้ (Facebook จำกัดบัญชีวันละ 7–16 ครั้ง 2–6 พ.ย. 2569)
+  // เพดานต่อบัญชี — 1..ค่าสูงสุด (50) · เดิมจำกัด 8 ตั้งแต่ 8 พ.ย. 2569 เจ้าของปลด 14 ธ.ค. 2569
   if (Number.isFinite(cap) && cap >= 1 && cap <= dailyCapCeiling()) await setFacebookDailyCapForAll(cap);
   revalidatePath('/connectors');
   revalidatePath('/settings');

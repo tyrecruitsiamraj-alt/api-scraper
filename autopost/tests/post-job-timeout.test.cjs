@@ -12,8 +12,9 @@ test('one group already needs more than the old 25-minute floor', () => {
 
 test('time grows by the per-group post time plus the longest gap, plus batch breaks', () => {
   assert.equal(postJobTimeoutMs(4, {}), (10 + 4 * 35) * MIN);
-  // บัญชีเก่า 8 กลุ่มใช้จริง ~150 นาที ยังจบก่อนเครื่องตัดงานค้าง (175 นาที)
-  assert.equal(postJobTimeoutMs(8, {}), 175 * MIN);
+  // 14 ธ.ค. 2569 เลิกเพดาน 8 → เครื่องตัดงานค้างที่ 10 ชม. งาน 15 กลุ่มไม่โดนตัดกลางทาง
+  assert.equal(postJobTimeoutMs(8, {}), (10 + 8 * 35 + 15) * MIN);
+  assert.equal(postJobTimeoutMs(15, {}), (10 + 15 * 35 + 2 * 15) * MIN);
 });
 
 test('batch size, break length and gap follow the worker env', () => {
@@ -22,7 +23,7 @@ test('batch size, break length and gap follow the worker env', () => {
 });
 
 test('never past the stale-job sweep (POST_RUN_STALE_MINUTES - 5)', () => {
-  assert.equal(postJobTimeoutMs(100, {}), 175 * MIN);
+  assert.equal(postJobTimeoutMs(100, {}), 595 * MIN);
   assert.equal(postJobTimeoutMs(100, { POST_RUN_STALE_MINUTES: '60' }), 55 * MIN);
 });
 

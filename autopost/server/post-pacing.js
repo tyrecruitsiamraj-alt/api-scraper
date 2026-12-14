@@ -9,8 +9,12 @@
  * - เพดานของแต่ละบัญชีแต่ละวันไม่เท่ากัน: สุ่ม 3 ถึงเพดาน (ค่าเดิมทั้งวัน ทุกที่คิดได้ค่าเดียวกัน)
  * - หลังพ้นพักจากโดนจำกัด กลับมาทีละน้อย: วันแรก 1 กลุ่ม (โพสต์หยั่ง) · วันที่ 2–3 2 กลุ่ม · วันที่ 4–6 4 · แล้วปกติ
  *
- * เพดาน 8 เป็น "สูงสุดของระบบ": ชนะค่า daily_cap ที่ตั้งรายบัญชี (ทุกบัญชีตั้ง 15–20 ไว้)
- * ปรับได้ด้วย env POST_DAILY_CAP_MAX / POST_MIN_GAP_SEC / POST_MAX_GAP_SEC · POST_DAILY_CAP_RANDOM=0 ปิดการสุ่ม
+ * เจ้าของเคาะ 14 ธ.ค. 2569 ("ปล่อยเลยไม่ต้องมี limit" · ทีมขอกลับไปโพสต์ได้ 15/วัน):
+ * - เพดานต่อวันเหลือชั้นเดียว = ค่าที่ตั้งบนหน้าเว็บ (ช่อง "โพสต์สูงสุดต่อบัญชีต่อวัน") ตั้งได้ถึง 50
+ * - เลิกลดเพดานเอง: ไม่สุ่ม 3..เพดาน · ไม่จำกัดบัญชีใหม่ · ไม่ไต่กลับทีละน้อยหลังโดนจำกัด
+ *   (ตั้ง env POST_SAFETY_RAMP=1 เพื่อกลับไปใช้ 3 ชั้นนี้)
+ * - ยังเหลือ: เว้นระหว่างโพสต์ 10–12 นาที (บัญชีใหม่ 20–30) และพักบัญชีเมื่อ Facebook จำกัด
+ * ปรับได้ด้วย env POST_DAILY_CAP_MAX / POST_MIN_GAP_SEC / POST_MAX_GAP_SEC
  */
 const { FB_LIMIT_LOG_PREFIX } = require('./fb-limit-pause');
 
@@ -19,12 +23,17 @@ function num(value, fallback) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-/** เพดานสูงสุดต่อบัญชีต่อวัน */
+/** ค่าสูงสุดที่ตั้งบนหน้าเว็บได้ (กันพิมพ์ผิด) — 50 กลุ่ม × เว้น 10–12 นาที ≈ 10 ชม. */
 function dailyCapCeiling(env = process.env) {
-  return Math.max(1, Math.floor(num(env.POST_DAILY_CAP_MAX, 8)));
+  return Math.max(1, Math.floor(num(env.POST_DAILY_CAP_MAX, 50)));
 }
 
-/** เพดานก่อนวอร์มบัญชีใหม่: ค่าของบัญชี > env POST_DAILY_CAP > 8 แล้วไม่เกินเพดานระบบ */
+/** เปิด 3 ชั้นที่ลดเพดานเอง (สุ่มรายวัน / บัญชีใหม่ / หลังโดนจำกัด) — ปิดไว้ตั้งแต่ 14 ธ.ค. 2569 */
+function safetyRampOn(env = process.env) {
+  return String(env.POST_SAFETY_RAMP || '') === '1';
+}
+
+/** เพดานของบัญชี: ค่าที่ตั้งบนหน้าเว็บ > env POST_DAILY_CAP > ค่าสูงสุด แล้วไม่เกินค่าสูงสุด */
 function baseDailyCapFor(userDailyCap, env = process.env) {
   const wanted = num(userDailyCap, num(env.POST_DAILY_CAP, dailyCapCeiling(env)));
   return Math.max(1, Math.min(Math.floor(wanted), dailyCapCeiling(env)));
@@ -131,12 +140,14 @@ function warmupSessionPlan(env = process.env, rand = Math.random) {
 }
 
 /**
- * เพดานโพสต์วันนี้ของบัญชี — ที่เดียวที่คิด: ค่าบัญชี → เพดานระบบ → วอร์มบัญชีใหม่ → กลับมาทีละน้อยหลังโดนจำกัด → สุ่มรายวัน
+ * เพดานโพสต์วันนี้ของบัญชี — ที่เดียวที่คิด: ค่าบัญชี → ค่าสูงสุด (ปกติจบแค่นี้)
+ * POST_SAFETY_RAMP=1: → วอร์มบัญชีใหม่ → กลับมาทีละน้อยหลังโดนจำกัด → สุ่มรายวัน
  * @param {{ id: string, daily_cap?: number|null, skip_warmup?: boolean|null, paused_until?: string|null, pause_reason?: string|null }} user
  * @param {number|null} ageDays อายุบัญชีเป็นวันนับจากโพสต์แรก (null = ไม่เคยโพสต์)
  */
 function effectiveDailyCapFor(user, ageDays, { env = process.env, now = Date.now() } = {}) {
   let cap = baseDailyCapFor(user?.daily_cap, env);
+  if (!safetyRampOn(env)) return cap;
   if (user?.skip_warmup !== true) cap = warmupCapFor(cap, ageDays, env);
   cap = recoveryCapAfterLimit(cap, { pauseReason: user?.pause_reason, pausedUntil: user?.paused_until }, now);
   return dailyCapForDay(cap, String(user?.id ?? ''), bangkokDay(now), env);
@@ -172,7 +183,7 @@ function clampGapSec(seconds, env = process.env, ageDays = undefined) {
 }
 
 module.exports = {
-  dailyCapCeiling, baseDailyCapFor, isNewAccount, warmupCapFor, recoveryCapAfterLimit, dailyCapForDay, dailyStartOffsetMin, bangkokDay, effectiveDailyCapFor,
+  dailyCapCeiling, safetyRampOn, baseDailyCapFor, isNewAccount, warmupCapFor, recoveryCapAfterLimit, dailyCapForDay, dailyStartOffsetMin, bangkokDay, effectiveDailyCapFor,
   needsWarmup, warmupStartOffsetMin, warmupSessionPlan,
   postGapRangeSec, postGapRangeSecFor, clampGapSec,
 };
