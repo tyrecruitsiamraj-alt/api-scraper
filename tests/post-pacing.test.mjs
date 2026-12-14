@@ -103,11 +103,11 @@ test('รอบเช้า: แต่ละบัญชีเริ่มช้
 
 const { needsWarmup, warmupStartOffsetMin, warmupSessionPlan } = require('../autopost/server/post-pacing.js');
 // เจ้าของ 9 พ.ย. 2569: อุ่นเครื่องบัญชีใหม่ วันละรอบ ไม่โพสต์
-test('อุ่นเครื่อง: เฉพาะบัญชีใหม่ (<14 วันหรือยังไม่เคยโพสต์) ที่ไม่ได้ติ๊กใช้งานมานาน', () => {
+test('เลี้ยงบัญชีทุกบัญชี รวมบัญชีเก่าและบัญชีที่ติ๊กใช้งานมานาน (เจ้าของ 14 ธ.ค. 2569) · ปิดได้ด้วย WARMUP_DISABLED', () => {
   assert.equal(needsWarmup({ id: 'u' }, null, {}), true);
   assert.equal(needsWarmup({ id: 'u' }, 5, {}), true);
-  assert.equal(needsWarmup({ id: 'u' }, 14, {}), false);
-  assert.equal(needsWarmup({ id: 'u', skip_warmup: true }, 2, {}), false);
+  assert.equal(needsWarmup({ id: 'u' }, 14, {}), true);
+  assert.equal(needsWarmup({ id: 'u', skip_warmup: true }, 200, {}), true);
   assert.equal(needsWarmup({ id: 'u' }, 2, { WARMUP_DISABLED: '1' }), false);
 });
 
@@ -120,8 +120,9 @@ test('อุ่นเครื่องเริ่มระหว่าง 09:0
   }
 });
 
-test('แผนรอบอุ่นเครื่อง: ฟีด 3–5 นาที · 2–3 กลุ่ม · ถูกใจ 1–2 · ปิดถูกใจได้', () => {
-  assert.deepEqual(warmupSessionPlan({}, () => 0), { feed_sec: 180, groups: 2, group_sec: 60, likes: 1 });
-  assert.deepEqual(warmupSessionPlan({}, () => 0.999), { feed_sec: 300, groups: 3, group_sec: 120, likes: 2 });
+test('แผนรอบเลี้ยงบัญชี: ฟีด 3–5 นาที · 2–3 กลุ่ม · ถูกใจ 1–3 · แชร์งาน 1 · แชร์ฟีด 0–1 · ปิดถูกใจ/แชร์ได้', () => {
+  assert.deepEqual(warmupSessionPlan({}, () => 0), { feed_sec: 180, groups: 2, group_sec: 60, likes: 1, job_shares: 1, feed_shares: 0 });
+  assert.deepEqual(warmupSessionPlan({}, () => 0.999), { feed_sec: 300, groups: 3, group_sec: 120, likes: 3, job_shares: 1, feed_shares: 1 });
   assert.equal(warmupSessionPlan({ WARMUP_LIKES_MAX: '0' }, () => 0.999).likes, 0);
+  assert.equal(warmupSessionPlan({ WARMUP_SHARES: '0' }, () => 0.999).feed_shares, 0);
 });

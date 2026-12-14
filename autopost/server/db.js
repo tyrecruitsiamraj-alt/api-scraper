@@ -13,6 +13,7 @@ const contentStatus = require('./post-content-status');
 const { stopCodeForText, stopReasonLine } = require('./post-stop');
 const { NETWORK_ERROR_PG, NETWORK_BACKOFF_MINUTES } = require('./network-error');
 const { fbNetworkClearSql } = require('./fb-network-gate');
+const postBoost = require('./post-boost');
 const { linkMatchHint } = require('./jarvis-post-image');
 /** โพสต์เก่าที่พ่วงไปเช็กแท็บ "เนื้อหาของคุณ" ต่อบัญชีต่อรอบเก็บคอมเมนต์ (0 = ปิด) */
 const STATUS_CHECK_PER_USER = Math.max(0, Math.min(20, Number(process.env.STATUS_CHECK_PER_USER ?? 5)));
@@ -2194,7 +2195,7 @@ async function enqueueDailyWarmupJobs() {
       user_id: u.id,
       mode: 'warmup',
       requested_by: 'auto-warmup',
-      message: afterLimit ? 'อุ่นเครื่องก่อนกลับมาโพสต์หลังพัก (ไม่โพสต์)' : 'อุ่นเครื่องบัญชีใหม่ (ไม่โพสต์)',
+      message: afterLimit ? 'อุ่นเครื่องก่อนกลับมาโพสต์หลังพัก (ไม่โพสต์)' : 'เลี้ยงบัญชี: เล่นฟีด กดถูกใจ แชร์ (ไม่โพสต์)',
       not_before: warmupStartAt(u.id, day),
     });
     if (row) created.push(row);
@@ -3351,6 +3352,9 @@ async function enqueueRecentCollectJobs({ start_date, end_date, requested_by = '
         include_missing_link: true,
       });
       const ids = (rows || []).map((r) => String(r?.id || '').trim()).filter(Boolean);
+      // โพสต์ที่ถึงรอบเม้นดัน (ใบ Jarvis ยังรับคน · วันละครั้ง) — บัญชีที่ไม่มีโพสต์ใหม่ก็เปิดรอบให้ดัน (เจ้าของ 14 ธ.ค. 2569)
+      const bumpDue = await postBoost.takePostLogsDueBump({ query }, uid).catch(() => []);
+      for (const id of bumpDue) if (!ids.includes(id)) ids.push(id);
       if (ids.length === 0) {
         skipped.push({ user_id: uid, reason: 'no_posts' });
         continue;

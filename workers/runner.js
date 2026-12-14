@@ -22,6 +22,7 @@ import { query, closePool, getPool, withTransaction } from '../src/db/pool.js';
 import { decryptSecret } from '../src/db/crypto.js';
 import { syncJarvisPostOrders } from '../src/core/jarvis-post-sync.js';
 import { JARVIS_BASE_DEFAULT, loadJarvisLeadsKey, sendCommentLeadsToJarvis } from '../src/core/jarvis-comment-leads.js';
+import postBoost from '../autopost/server/post-boost.js';
 import {
   countScrapedToday,
   fillCandidateContacts,
@@ -586,6 +587,15 @@ async function sendCommentLeadsIfDue() {
         console.log(`  คอมเมนต์ → Jarvis: ส่งแล้ว ${r.sent} · Jarvis ไม่รับ ${r.rejected} · AI โทร ${r.aiAdded} · AI ข้าม ${r.aiSkipped}`);
       }
       if (r.stopped || r.retry) console.warn(`  คอมเมนต์ → Jarvis: ${r.stopped || r.retry}`);
+      // ใบ Jarvis ยังรับคนไหม (ทุก 30 นาที) — ใช้ตัดสินเม้นดัน/แชร์โพสต์งาน (autopost/server/post-boost.js · 14 ธ.ค. 2569)
+      const st = await postBoost.syncJarvisRequestStatus({
+        rowsOf,
+        apiKey,
+        baseUrl: process.env.JARVIS_BASE_URL || JARVIS_BASE_DEFAULT,
+        schema: process.env.AUTOPOST_SCHEMA || 'so_autopost_apiscraper',
+      });
+      if (st.error) console.warn(`  สถานะใบ Jarvis: ${st.error}`);
+      else if (st.saved) console.log(`  สถานะใบ Jarvis: อัปเดต ${st.saved} ใบ`);
     } finally {
       await client.query(`SELECT pg_advisory_unlock(hashtext('jarvis-comment-leads'))`).catch(() => {});
     }

@@ -25,6 +25,7 @@ import type { Page } from '@playwright/test';
 const commentLeads = require('../server/comment-leads');
 const leadsDb = process.env.DATABASE_URL ? require('../server/db') : null;
 const captionComment = require('../server/caption-comment');
+const postBoost = require('../server/post-boost');
 const contentStatus = require('../server/post-content-status');
 const postEngagement = require('../server/post-engagement');
 const groupPostLink = require('../server/group-post-link') as {
@@ -468,6 +469,20 @@ test('collectComments', async ({ page }) => {
             message: `[${idx}/${plan.posts.length}] ${r.posted ? 'คอมเมนต์แคปชันใต้โพสต์รูปแล้ว' : `ยังคอมเมนต์แคปชันไม่ได้: ${r.note}`}`,
             user_id: user.id,
             meta: { kind: 'caption_in_comment', post_log_id: item.post_log_id, commented: r.posted, note: r.note },
+          });
+        }
+      }
+      // เม้นดันโพสต์ที่อนุมัติแล้วของใบที่ Jarvis ยังรับคน วันละครั้ง (เจ้าของ 14 ธ.ค. 2569 · server/post-boost.js)
+      if (leadsDb) {
+        const due = await postBoost.postDueBump(leadsDb, item.post_log_id).catch(() => false);
+        if (due) {
+          const r = await commentCaptionOnPost(active, postBoost.BUMP_TEXT, user.poster_name || user.name || String(user.id));
+          await postBoost.markBump(leadsDb, item.post_log_id, r).catch(() => {});
+          await runLog({
+            level: 'info',
+            message: `[${idx}/${plan.posts.length}] ${r.posted ? `เม้นดันโพสต์แล้ว (${postBoost.BUMP_TEXT})` : `ยังเม้นดันไม่ได้: ${r.note}`}`,
+            user_id: user.id,
+            meta: { kind: 'post_bump', post_log_id: item.post_log_id, commented: r.posted, note: r.note },
           });
         }
       }

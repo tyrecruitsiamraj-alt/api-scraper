@@ -97,14 +97,13 @@ function dailyStartOffsetMin(userId, day, env = process.env) {
 }
 
 /**
- * อุ่นเครื่องบัญชีใหม่ (เจ้าของเคาะ 9 พ.ย. 2569): บัญชีอายุไม่ถึง 14 วัน (นับจากโพสต์แรก) วันละ 1 รอบ
- * เลื่อนฟีด เข้าดูกลุ่ม กดถูกใจบ้าง — ไม่โพสต์ ไม่คอมเมนต์ · บัญชีที่ติ๊ก "ใช้งานมานานแล้ว" ไม่ต้องอุ่น
- * เหตุ: บัญชีชุด 28 ต.ค. ไม่เคยทำอะไรนอกจากโพสต์ แล้วโดนจำกัด 29 จาก 34 บัญชีในสัปดาห์แรก
+ * เลี้ยงบัญชีวันละ 1 รอบ ทุกบัญชี (เจ้าของ 14 ธ.ค. 2569: "ให้บัญชีเก่าได้เลี้ยงด้วย" · เดิม 9 พ.ย. เฉพาะบัญชีอายุไม่ถึง 14 วัน)
+ * เลื่อนฟีด เข้าดูกลุ่ม กดถูกใจ แชร์ — ไม่โพสต์ ไม่คอมเมนต์ · ติ๊ก "ใช้งานมานานแล้ว" มีผลแค่เพดานโพสต์ (warmupCapFor) ไม่ตัดรอบเลี้ยง
+ * เหตุเดิม: บัญชีชุด 28 ต.ค. ไม่เคยทำอะไรนอกจากโพสต์ แล้วโดนจำกัด 29 จาก 34 บัญชีในสัปดาห์แรก
  */
+// eslint-disable-next-line no-unused-vars
 function needsWarmup(user, ageDays, env = process.env) {
-  if (String(env.WARMUP_DISABLED || '') === '1') return false;
-  if (user?.skip_warmup === true) return false;
-  return isNewAccount(ageDays);
+  return String(env.WARMUP_DISABLED || '') !== '1';
 }
 
 /** รอบอุ่นเครื่องเริ่มช้ากว่าเวลาเข้าคิว (08:00) 60–539 นาที = ระหว่าง 09:00–17:00 · ค่าเดิมทั้งวัน */
@@ -113,17 +112,21 @@ function warmupStartOffsetMin(userId, day) {
 }
 
 /**
- * แผนของรอบอุ่นเครื่อง 1 รอบ: เลื่อนฟีด 3–5 นาที · เข้าดู 2–3 กลุ่ม กลุ่มละ 1–2 นาที · กดถูกใจ 1–2 โพสต์ (ตามที่เจ้าของเคาะ)
- * WARMUP_LIKES_MAX=0 ปิดการกดถูกใจ
+ * แผนของรอบเลี้ยงบัญชี 1 รอบ: เลื่อนฟีด 3–5 นาที · เข้าดู 2–3 กลุ่ม กลุ่มละ 1–2 นาที · กดถูกใจ 1–3 โพสต์
+ * แชร์โพสต์งานของเรา 1 (ถ้ามีโพสต์ที่ใบ Jarvis ยังรับคน) · แชร์จากฟีด 0–1 (เจ้าของ 14 ธ.ค. 2569 "เล่นหน้าฟีดแล้วเจออะไรก็แชร์ ๆ บ้าง")
+ * WARMUP_LIKES_MAX=0 ปิดการกดถูกใจ · WARMUP_SHARES=0 ปิดการแชร์
  */
 function warmupSessionPlan(env = process.env, rand = Math.random) {
   const between = (min, max) => min + Math.floor(rand() * (max - min + 1));
-  const likesMax = Math.max(0, Math.floor(Number(env.WARMUP_LIKES_MAX ?? 2)));
+  const likesMax = Math.max(0, Math.floor(Number(env.WARMUP_LIKES_MAX ?? 3)));
+  const sharesOn = String(env.WARMUP_SHARES ?? '') !== '0';
   return {
     feed_sec: between(180, 300),
     groups: between(2, 3),
     group_sec: between(60, 120),
     likes: likesMax === 0 ? 0 : between(1, likesMax),
+    job_shares: sharesOn ? 1 : 0,
+    feed_shares: sharesOn ? between(0, 1) : 0,
   };
 }
 
