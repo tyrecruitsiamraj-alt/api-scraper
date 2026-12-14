@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import Link from 'next/link';
 import { deleteConnectorAction, deleteFacebookAccountAction, returnToPostingAction, setAccountProvinceAction, setAccountWorkerAction, setCaptionInCommentAction, toggleConnectorAction } from '@/lib/actions';
 import { isRetiredReason } from '../../../../../autopost/server/fb-limit-pause.js';
+import { isNurtureReason } from '../../../../../autopost/server/post-pacing.js';
 import { knownWorkerNames, listAllConnectors } from '@/lib/repo';
 import type { UnifiedConnectorRow } from '@/lib/repo';
 import { ConnectorEditButton } from '@/components/ConnectorEditButton';
@@ -208,7 +209,7 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                           variant={state === 'ready' ? 'secondary' : state === 'off' ? 'ghost' : 'outline'}
                           className={state === 'ready' ? '' : state === 'off' ? 'text-muted-foreground' : 'text-destructive'}
                         >
-                          {state === 'paused' && retired ? 'เลิกใช้โพสต์' : state === 'paused' && paused ? `พักถึง ${backDate(c.paused_until!)}` : STATE_LABEL[state]}
+                          {state === 'paused' && retired ? 'เลิกใช้โพสต์' : state === 'paused' && paused && isNurtureReason(c.pause_reason) ? `เลี้ยงก่อนโพสต์ ถึง ${backDate(c.paused_until!)}` : state === 'paused' && paused ? `พักถึง ${backDate(c.paused_until!)}` : STATE_LABEL[state]}
                         </Badge>
                       </div>
 

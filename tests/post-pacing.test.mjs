@@ -133,3 +133,26 @@ test('แผนรอบเลี้ยงบัญชี: ฟีด 3–5 น�
   assert.equal(warmupSessionPlan({ WARMUP_LIKES_MAX: '0' }, () => 0.999).likes, 0);
   assert.equal(warmupSessionPlan({ WARMUP_SHARES: '0' }, () => 0.999).feed_shares, 0);
 });
+
+// เจ้าของ 14 ธ.ค. 2569: บัญชีที่พี่ ๆ สมัครมาแต่ยังไม่เคยใช้ "เอามาเลี้ยงก่อนแล้วค่อยโพสต์"
+test('บัญชีเพิ่มใหม่ เลี้ยงก่อนโพสต์ 7 วัน · ระหว่างนั้นยังเลี้ยงและเข้ากลุ่ม · ติ๊กใช้งานมานานแล้ว = เลิกเลี้ยง', async () => {
+  const { nurtureDays, nurtureReason, isNurtureReason } = require('../autopost/server/post-pacing.js');
+  assert.equal(nurtureDays({}), 7);
+  assert.equal(nurtureDays({ POST_NURTURE_DAYS: '0' }), 0);
+  assert.equal(nurtureReason(7), 'เลี้ยงบัญชีก่อนโพสต์ 7 วัน');
+  assert.ok(isNurtureReason(nurtureReason(7)));
+  assert.ok(!isNurtureReason('Facebook จำกัดการโพสต์ของบัญชีนี้ (ครั้งที่ 1 ใน 30 วัน)'));
+  assert.ok(!isNurtureReason(null));
+
+  const fs = await import('node:fs');
+  const db = fs.readFileSync(new URL('../autopost/server/db.js', import.meta.url), 'utf8');
+  const warm = db.slice(db.indexOf('async function enqueueDailyWarmupJobs'), db.indexOf('async function pickGroupsToJoin'));
+  assert.match(warm, /OR u\.pause_reason LIKE \$3\)/);
+  assert.match(warm, /`\$\{NURTURE_REASON_PREFIX\}%`\]/);
+  const check = db.slice(db.indexOf('async function enqueueDailyGroupCheckJobs'));
+  assert.match(check, /u\.paused_until <= NOW\(\) OR u\.pause_reason LIKE \$1\)/);
+
+  const repo = fs.readFileSync(new URL('../web/lib/repo.ts', import.meta.url), 'utf8');
+  assert.match(repo, /const nurture = c\.skipWarmup \? 0 : nurtureDays\(\);/);
+  assert.match(repo, /WHERE id=\$1 AND pause_reason LIKE \$2`,\n\s+\[id, `\$\{NURTURE_REASON_PREFIX\}%`\]/);
+});

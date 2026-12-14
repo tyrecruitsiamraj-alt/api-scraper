@@ -182,7 +182,25 @@ function clampGapSec(seconds, env = process.env, ageDays = undefined) {
   return Math.floor(min + Math.random() * (max - min + 1));
 }
 
+/**
+ * เลี้ยงบัญชีก่อนโพสต์ (เจ้าของ 14 ธ.ค. 2569: บัญชีที่พี่ ๆ สมัครมาเป็นเดือนแต่ยังไม่เคยใช้ "เอามาเลี้ยงก่อนแล้วค่อยโพสต์")
+ * เพิ่มบัญชีโดยไม่ติ๊ก "ใช้งานมานานแล้ว" = พักโพสต์ N วัน (POST_NURTURE_DAYS ค่าเริ่ม 7 · 0 = ปิด)
+ * ระหว่างนั้นยังเลี้ยงบัญชีและเข้ากลุ่มทุกวัน · ติ๊ก "ใช้งานมานานแล้ว" ที่หน้าแก้บัญชี = เลิกเลี้ยง โพสต์ได้ทันที
+ */
+const NURTURE_REASON_PREFIX = 'เลี้ยงบัญชีก่อนโพสต์';
+function nurtureDays(env = process.env) {
+  if (String(env.POST_NURTURE_DAYS ?? '').trim() === '0') return 0;
+  return Math.max(0, Math.floor(num(env.POST_NURTURE_DAYS, 7)));
+}
+function nurtureReason(days) {
+  return `${NURTURE_REASON_PREFIX} ${days} วัน`;
+}
+function isNurtureReason(reason) {
+  return String(reason || '').startsWith(NURTURE_REASON_PREFIX);
+}
+
 module.exports = {
+  NURTURE_REASON_PREFIX, nurtureDays, nurtureReason, isNurtureReason,
   dailyCapCeiling, safetyRampOn, baseDailyCapFor, isNewAccount, warmupCapFor, recoveryCapAfterLimit, dailyCapForDay, dailyStartOffsetMin, bangkokDay, effectiveDailyCapFor,
   needsWarmup, warmupStartOffsetMin, warmupSessionPlan,
   postGapRangeSec, postGapRangeSecFor, clampGapSec,

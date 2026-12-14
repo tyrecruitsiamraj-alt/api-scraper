@@ -24,7 +24,7 @@ import type { PosterLayout, PosterStandard } from '../../src/core/poster-templat
 import { evaluateResumeQualification } from '../../src/core/resume-qualification.js';
 import { maskThaiIds } from '../../src/core/thai-id-mask.js';
 import { scrapeQueuePin, selectPreferredScrapeWorker } from '../../src/core/worker-selection.js';
-import { dailyCapCeiling, effectiveDailyCapFor, needsWarmup } from '../../autopost/server/post-pacing.js';
+import { dailyCapCeiling, effectiveDailyCapFor, needsWarmup, nurtureDays, nurtureReason, isNurtureReason, NURTURE_REASON_PREFIX } from '../../autopost/server/post-pacing.js';
 import { fbLimitCountSql, isRetiredReason, returnToPostingStatements } from '../../autopost/server/fb-limit-pause.js';
 import { assertAgeRange, buildScrapeCriteria, hydrateJobSnapshot, jobDescriptionFromJarvis, scrapeRequestProblems } from './scrape-intake.js';
 
@@ -832,11 +832,16 @@ export async function insertFacebookConnector(c: {
   await q(`ALTER TABLE ${AP}.users ADD COLUMN IF NOT EXISTS skip_warmup BOOLEAN NOT NULL DEFAULT false`);
   await q(`ALTER TABLE ${AP}.users ADD COLUMN IF NOT EXISTS department VARCHAR(16)`);
   const id = `fb_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
+  // ไม่ติ๊ก "ใช้งานมานานแล้ว" = เลี้ยงบัญชีก่อน N วัน ยังไม่โพสต์ (autopost/server/post-pacing.js)
+  const nurture = c.skipWarmup ? 0 : nurtureDays();
   await q(
     `INSERT INTO ${AP}.users
        (id, env_key, name, poster_name, email, password, group_ids, blacklist_groups,
-        post_settings, contact_phone, daily_cap, preferred_worker, skip_warmup, department)
-     VALUES ($1,$1,$2,$3,$4,$5,$10::jsonb,'[]'::jsonb,'{}'::jsonb,$6,$7,$8,$9,$11)`,
+        post_settings, contact_phone, daily_cap, preferred_worker, skip_warmup, department,
+        paused_until, pause_reason)
+     VALUES ($1,$1,$2,$3,$4,$5,$10::jsonb,'[]'::jsonb,'{}'::jsonb,$6,$7,$8,$9,$11,
+             CASE WHEN $12::int > 0 THEN now() + $12::int * INTERVAL '1 day' END,
+             CASE WHEN $12::int > 0 THEN $13::text END)`,
     [
       id,
       c.label,
@@ -849,6 +854,8 @@ export async function insertFacebookConnector(c: {
       Boolean(c.skipWarmup),
       JSON.stringify((c.groupIds ?? []).map(String)),
       c.department ?? null,
+      nurture,
+      nurtureReason(nurture),
     ],
   );
   return id;
@@ -905,6 +912,14 @@ export async function updateFacebookAccount(
   if (c.skipWarmup !== undefined) {
     await q(`ALTER TABLE ${AP}.users ADD COLUMN IF NOT EXISTS skip_warmup BOOLEAN NOT NULL DEFAULT false`);
     await q(`UPDATE ${AP}.users SET skip_warmup=$2, updated_at=now() WHERE id=$1`, [id, c.skipWarmup]);
+    // ติ๊ก "ใช้งานมานานแล้ว" = เลิกช่วงเลี้ยงก่อนโพสต์ โพสต์ได้ทันที (พักด้วยเหตุอื่นไม่แตะ)
+    if (c.skipWarmup) {
+      await q(
+        `UPDATE ${AP}.users SET paused_until=NULL, pause_reason=NULL, updated_at=now()
+          WHERE id=$1 AND pause_reason LIKE $2`,
+        [id, `${NURTURE_REASON_PREFIX}%`],
+      );
+    }
   }
   if (c.password) {
     await q(
@@ -994,6 +1009,8 @@ export type FacebookAccountQuota = {
   paused_until: string | null;
   /** เลิกใช้โพสต์ (โดน Facebook จำกัดครบ 4 ครั้ง) — ไม่ใช่พักชั่วคราว */
   retired: boolean;
+  /** ช่วงเลี้ยงบัญชีก่อนโพสต์ (บัญชีเพิ่มใหม่) — paused_until = วันเริ่มโพสต์ */
+  nurturing: boolean;
   /** บัญชีใหม่ที่ระบบอุ่นเครื่องให้วันละรอบ (autopost/server/post-pacing.js: needsWarmup) */
   warming_up: boolean;
   /** อุ่นเครื่องสำเร็จมาแล้วกี่วัน */
@@ -1060,6 +1077,7 @@ export async function facebookQuotaSummary(): Promise<FacebookQuotaSummary | nul
       paused: r.paused,
       paused_until: r.paused ? r.paused_until : null,
       retired: r.paused && isRetiredReason(r.pause_reason),
+      nurturing: r.paused && isNurtureReason(r.pause_reason),
       warming_up: r.warming_up,
       warmup_days: Number(r.warmup_days) || 0,
     }));

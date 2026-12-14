@@ -17,7 +17,7 @@ const postBoost = require('./post-boost');
 const { linkMatchHint } = require('./jarvis-post-image');
 /** โพสต์เก่าที่พ่วงไปเช็กแท็บ "เนื้อหาของคุณ" ต่อบัญชีต่อรอบเก็บคอมเมนต์ (0 = ปิด) */
 const STATUS_CHECK_PER_USER = Math.max(0, Math.min(20, Number(process.env.STATUS_CHECK_PER_USER ?? 5)));
-const { dailyCapCeiling, effectiveDailyCapFor, dailyStartOffsetMin, bangkokDay, needsWarmup, warmupStartOffsetMin } = require('./post-pacing');
+const { dailyCapCeiling, effectiveDailyCapFor, dailyStartOffsetMin, bangkokDay, needsWarmup, warmupStartOffsetMin, NURTURE_REASON_PREFIX } = require('./post-pacing');
 /** เพดานระบบ 8 กลุ่ม/บัญชี/วัน ใน SQL (ตัวเลข ไม่ใช่ข้อความจากผู้ใช้) — ตัวเลือกบัญชีสำรองต้องเห็นเพดานเดียวกับตอนโพสต์ */
 const DAILY_CAP_MAX_SQL = Number(dailyCapCeiling());
 
@@ -2176,14 +2176,16 @@ async function enqueueDailyWarmupJobs() {
        FROM users u
       WHERE (u.paused_until IS NULL OR u.paused_until <= NOW()
              /** ช่วงอุ่นเครื่องหลังพักจากโดนจำกัด (2 วันสุดท้ายของการพัก) */
-             OR (u.pause_reason LIKE $1 AND u.paused_until <= NOW() + ($2::int * INTERVAL '1 day')))
+             OR (u.pause_reason LIKE $1 AND u.paused_until <= NOW() + ($2::int * INTERVAL '1 day'))
+             /** บัญชีใหม่ช่วงเลี้ยงก่อนโพสต์ — พักโพสต์แต่ยังเลี้ยงทุกวัน */
+             OR u.pause_reason LIKE $3)
         AND u.needs_verification_since IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM post_run_queue q
            WHERE q.user_id = u.id AND q.mode = 'warmup'
              AND (q.created_at AT TIME ZONE 'Asia/Bangkok')::date = (NOW() AT TIME ZONE 'Asia/Bangkok')::date
         )`,
-    [`${FB_LIMIT_LOG_PREFIX}%`, LIMIT_WARMUP_DAYS]
+    [`${FB_LIMIT_LOG_PREFIX}%`, LIMIT_WARMUP_DAYS, `${NURTURE_REASON_PREFIX}%`]
   );
   const day = bangkokDay();
   const created = [];
@@ -2342,13 +2344,14 @@ async function enqueueDailyGroupCheckJobs() {
   );
   const { rows } = await query(
     `SELECT u.id FROM users u
-      WHERE (u.paused_until IS NULL OR u.paused_until <= NOW())
+      WHERE (u.paused_until IS NULL OR u.paused_until <= NOW() OR u.pause_reason LIKE $1)
         AND u.needs_verification_since IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM post_run_queue q
            WHERE q.user_id = u.id AND q.mode = 'groupcheck'
              AND (q.created_at AT TIME ZONE 'Asia/Bangkok')::date = (NOW() AT TIME ZONE 'Asia/Bangkok')::date
-        )`
+        )`,
+    [`${NURTURE_REASON_PREFIX}%`]
   );
   const day = bangkokDay();
   const created = [];
