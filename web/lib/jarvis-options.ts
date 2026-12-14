@@ -202,6 +202,8 @@ export function accountStatus(a: {
   queue: { running: number; queued: number };
   /** เริ่มอุ่นเครื่องเมื่อไร (งานโหมด warmup ที่กำลังรัน — เลื่อนฟีด ไม่โพสต์) · null = ไม่ได้อุ่นเครื่องอยู่ */
   warming_since?: string | null;
+  /** เครื่อง Autopost เครื่องอื่นที่ออนไลน์อยู่ตอนนี้ — เครื่องหลักออฟไลน์แต่มีเครื่องนี้ = เลือกเครื่องอื่นในช่อง "เครื่อง" ได้ */
+  online_workers?: readonly string[];
 }): { status: AccountStatus; warning: string | null } {
   if (a.paused_until && new Date(a.paused_until).getTime() > Date.now()) {
     if (isRetiredReason(a.pause_reason)) {
@@ -222,7 +224,13 @@ export function accountStatus(a: {
     return { status: 'full', warning: `บัญชีนี้โพสต์ครบโควต้าวันนี้แล้ว (${a.posted_today}/${a.daily_cap})` };
   }
   // บัญชีที่ยังไม่มีเครื่องประจำเลือกได้ — Jarvis เลือกเครื่องในขั้นถัดไป (worker)
-  if (a.worker && !a.worker_online) return { status: 'worker_offline', warning: `เครื่อง ${a.worker} ออฟไลน์อยู่` };
+  // เจ้าของ 14 ธ.ค. 2569: "ถ้าเครื่องไม่ออนก็แค่ให้ jarvis เอาเครื่องที่ online ขึ้นมาให้เลือก"
+  // เครื่องหลักออฟไลน์แต่มีเครื่องอื่นออนไลน์ = เลือกบัญชีได้ ช่อง "เครื่อง" ของ Jarvis เลือกเครื่องที่ออนไลน์ให้ (ใบนั้นวิ่งเครื่องที่เลือก)
+  if (a.worker && !a.worker_online) {
+    const others = (a.online_workers ?? []).filter((w) => w !== a.worker);
+    if (others.length === 0) return { status: 'worker_offline', warning: `เครื่อง ${a.worker} ออฟไลน์อยู่ และไม่มีเครื่องอื่นออนไลน์` };
+    return { status: 'ready', warning: `เครื่องหลัก ${a.worker} ออฟไลน์อยู่ ใบนี้จะโพสต์จากเครื่องที่เลือกในช่องเครื่อง (ออนไลน์: ${others.join(', ')})` };
+  }
   // บอกตามที่บัญชีทำอยู่จริง: อุ่นเครื่อง (ไม่โพสต์) / กำลังโพสต์งานอื่น / มีงานรอคิว — เจ้าของ 9 พ.ย. 2569 "ทุกอย่างตอบตามจริง"
   if (a.queue.running + a.queue.queued > 0) {
     const waiting = a.queue.queued > 0 ? ` และมีงานโพสต์รอคิวอยู่ ${a.queue.queued} งาน` : '';
@@ -425,6 +433,7 @@ export async function getJarvisOptions(opts: { requestNo?: string | null } = {})
       pausedByGroup.set(groupId, { state: 'admin_paused', label: st.label, detail: st.detail, seen_at: st.seen_at });
     }
   }
+  const onlinePostWorkers = autopostWorkers.filter((w) => w.online).map((w) => w.name);
   const accounts: JarvisAccountOption[] = accountRows.map((r) => {
     const daily_cap = effectiveDailyCap(r, r.age_days);
     const base = {
@@ -438,6 +447,7 @@ export async function getJarvisOptions(opts: { requestNo?: string | null } = {})
       needs_verification_note: r.needs_verification_note,
       queue: { running: r.running, queued: r.queued },
       warming_since: r.warming_since,
+      online_workers: onlinePostWorkers,
     };
     const status = accountStatus(base);
     const session_workers = sessionWorkers.get(sessionKey(r)) ?? [];
