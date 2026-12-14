@@ -12,6 +12,7 @@ const {
 const contentStatus = require('./post-content-status');
 const { stopCodeForText, stopReasonLine } = require('./post-stop');
 const { NETWORK_ERROR_PG, NETWORK_BACKOFF_MINUTES } = require('./network-error');
+const { fbNetworkClearSql } = require('./fb-network-gate');
 const { linkMatchHint } = require('./jarvis-post-image');
 /** โพสต์เก่าที่พ่วงไปเช็กแท็บ "เนื้อหาของคุณ" ต่อบัญชีต่อรอบเก็บคอมเมนต์ (0 = ปิด) */
 const STATUS_CHECK_PER_USER = Math.max(0, Math.min(20, Number(process.env.STATUS_CHECK_PER_USER ?? 5)));
@@ -2431,6 +2432,8 @@ async function claimNextPostRunJob(workerId, runId, workerName, capabilities = [
          FROM post_run_queue q
          LEFT JOIN users u ON u.id = q.user_id
          WHERE q.status = 'queued'
+           /** เน็ตเพิ่งเข้า Facebook ไม่ได้ = รอในคิว ลองใหม่ทุก 30 นาที (fb-network-gate.js) */
+           AND ${fbNetworkClearSql()}
            /** รอบเช้าที่ยังไม่ถึงเวลาเริ่มของบัญชีนี้ */
            AND (q.not_before IS NULL OR q.not_before <= NOW())
            /** Capability gate: Worker รับได้เฉพาะ mode ที่ประกาศไว้เท่านั้น.
@@ -3384,6 +3387,8 @@ async function claimNextCollectRunJob(workerId, runId) {
        SELECT c.id
        FROM collect_run_queue c
        WHERE c.status = 'queued'
+         /** เน็ตเพิ่งเข้า Facebook ไม่ได้ = รอในคิว ลองใหม่ทุก 30 นาที (fb-network-gate.js) */
+         AND ${fbNetworkClearSql()}
          /** บัญชีที่กำลังโพสต์อยู่ ข้ามไปก่อน กัน Chrome สองตัวใช้ session เดียวกัน
              (งานโพสต์ที่ค้างเกิน 180 นาทีไม่นับ — ตัวกวาดงานค้างจะปิดให้) */
          AND NOT EXISTS (
