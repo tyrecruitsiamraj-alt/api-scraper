@@ -3,6 +3,7 @@ import { q } from './db';
 import { OUTCOMES, orderOutcome } from '../../src/core/order-outcome.js';
 import type { OrderOutcomeKey } from '../../src/core/order-outcome.js';
 import { ROUND_TARGET_SQL } from '../../src/core/jarvis-scrape-status.js';
+import { countPositions } from '../../src/core/order-positions.js';
 import { countGroupStatuses, linkedCount, orderGroupResults } from '../../src/core/order-groups.js';
 import { stopCodeForText, stopReasonLine } from '../../autopost/server/post-stop.js';
 import type { GroupStatusKey, OrderGroupResult } from '../../src/core/order-groups.js';
@@ -52,6 +53,8 @@ export type OrderPersonSummary = {
   counts: Record<OrderOutcomeKey, number>;
   posted_groups: number;
   candidates: number;
+  /** ตำแหน่งที่สั่ง พร้อมจำนวนใบ เรียงจากมากสุด */
+  positions: { position: string; n: number }[];
 };
 
 /** คำสั่งจาก Jarvis ทุกใบในช่วงเวลา */
@@ -334,12 +337,15 @@ export function summarizeOrders(rows: OrderLogRow[]): { people: OrderPersonSumma
     counts: Object.fromEntries(OUTCOMES.map((o) => [o.key, 0])) as Record<OrderOutcomeKey, number>,
     posted_groups: 0,
     candidates: 0,
+    positions: [],
   });
   const byWho = new Map<string, OrderPersonSummary>();
+  const rowsByWho = new Map<string, OrderLogRow[]>();
   const total = empty('รวม');
   for (const r of rows) {
     const p = byWho.get(r.who) ?? empty(r.who);
     byWho.set(r.who, p);
+    rowsByWho.set(r.who, [...(rowsByWho.get(r.who) ?? []), r]);
     for (const s of [p, total]) {
       s.total += 1;
       s.counts[r.outcome] += 1;
@@ -347,6 +353,8 @@ export function summarizeOrders(rows: OrderLogRow[]): { people: OrderPersonSumma
       else s.candidates += r.got;
     }
   }
+  for (const p of byWho.values()) p.positions = countPositions(rowsByWho.get(p.who) ?? []);
+  total.positions = countPositions(rows);
   const people = [...byWho.values()].sort((a, b) => b.total - a.total || a.who.localeCompare(b.who));
   return { people, total };
 }

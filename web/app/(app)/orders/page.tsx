@@ -9,6 +9,7 @@ import type { OrderLogRow, OrderRange } from '@/lib/order-log';
 import { OUTCOMES } from '../../../../src/core/order-outcome.js';
 import type { OrderOutcomeKey } from '../../../../src/core/order-outcome.js';
 import { GROUP_STATUSES } from '../../../../src/core/order-groups.js';
+import { positionLabel } from '../../../../src/core/order-positions.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,24 +42,26 @@ function groupBreakdown(r: OrderLogRow) {
 }
 
 export default async function OrdersPage(props: {
-  searchParams?: Promise<{ range?: string; type?: string; by?: string; outcome?: string }>;
+  searchParams?: Promise<{ range?: string; type?: string; by?: string; outcome?: string; pos?: string }>;
 }) {
   const sp = (await props.searchParams) ?? {};
   const range: OrderRange = ORDER_RANGES.some((r) => r.value === sp.range) ? (sp.range as OrderRange) : 'today';
   const type = sp.type === 'content' || sp.type === 'scraping' ? sp.type : '';
   const by = typeof sp.by === 'string' ? sp.by.trim().toLowerCase() : '';
   const outcome = OUTCOMES.some((o) => o.key === sp.outcome) ? (sp.outcome as OrderOutcomeKey) : null;
+  const pos = typeof sp.pos === 'string' && sp.pos.trim() ? positionLabel(sp.pos) : '';
 
   const rows = await listOrderLog(range, type);
   const { people, total } = summarizeOrders(rows);
-  const listed = rows.filter((r) => (!by || r.who === by) && (!outcome || r.outcome === outcome));
+  const listed = rows.filter((r) => (!by || r.who === by) && (!outcome || r.outcome === outcome) && (!pos || positionLabel(r.position) === pos));
 
-  const href = (next: { by?: string; outcome?: string | null }) => {
+  const href = (next: { by?: string; outcome?: string | null; pos?: string }) => {
     const p = new URLSearchParams();
     if (range !== 'today') p.set('range', range);
     if (type) p.set('type', type);
     if (next.by) p.set('by', next.by);
     if (next.outcome) p.set('outcome', next.outcome);
+    if (next.pos) p.set('pos', next.pos);
     const s = p.toString();
     return s ? `/orders?${s}` : '/orders';
   };
@@ -84,6 +87,7 @@ export default async function OrdersPage(props: {
         </div>
         <form method="get" action="/orders" className="flex flex-wrap items-end gap-3">
           {by && <input type="hidden" name="by" value={by} />}
+          {pos && <input type="hidden" name="pos" value={pos} />}
           <Field className="w-40">
             <FieldLabel htmlFor="orders-range">ช่วงเวลา</FieldLabel>
             <AutoSubmitSelect id="orders-range" name="range" defaultValue={range} options={ORDER_RANGES.map((r) => ({ value: r.value, label: r.label }))} />
@@ -122,10 +126,20 @@ export default async function OrdersPage(props: {
               )}
               {people.map((p) => (
                 <TableRow key={p.who} data-state={by === p.who ? 'selected' : undefined}>
-                  <TableCell>
+                  <TableCell className="min-w-64 whitespace-normal">
                     <Link href={href({ by: p.who })} className="font-medium underline-offset-4 hover:underline">
                       {shortName(p.who)}
                     </Link>
+                    <div className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                      {p.positions.map((x, i) => (
+                        <span key={x.position}>
+                          {i > 0 && ' · '}
+                          <Link href={href({ by: p.who, pos: x.position })} className="underline-offset-4 hover:underline">
+                            {x.position} {x.n}
+                          </Link>
+                        </span>
+                      ))}
+                    </div>
                   </TableCell>
                   <TableCell className="text-right font-medium">{p.total}</TableCell>
                   {OUTCOMES.map((o) => (
@@ -157,9 +171,10 @@ export default async function OrdersPage(props: {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle>
             รายการ{by ? ` ของ ${shortName(by)}` : 'ทั้งหมด'}
-            {outcome ? ` · ${OUTCOMES.find((o) => o.key === outcome)?.label}` : ''} ({listed.length} ใบ)
+            {outcome ? ` · ${OUTCOMES.find((o) => o.key === outcome)?.label}` : ''}
+            {pos ? ` · ${pos}` : ''} ({listed.length} ใบ)
           </CardTitle>
-          {(by || outcome) && (
+          {(by || outcome || pos) && (
             <Link href={href({})} className="text-sm underline-offset-4 hover:underline">
               ดูทุกคน
             </Link>
