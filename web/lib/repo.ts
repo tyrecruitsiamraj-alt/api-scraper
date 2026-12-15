@@ -589,6 +589,8 @@ export type UnifiedConnectorRow = {
   has_password: boolean;
   /** Facebook: โพสต์สูงสุดต่อวันที่ตั้งไว้ (daily_cap คือค่าที่โพสต์ได้จริงวันนี้) */
   daily_cap_setting?: number | null;
+  /** Facebook: โพสต์ในนามเพจเลขนี้ (null = ในนามบัญชีตัวเอง) */
+  as_page_id?: string | null;
   /** Facebook: id กลุ่มในคลังที่บัญชีนี้โพสต์ — scraper เป็น [] */
   group_ids: string[];
   /** รหัสธุรกิจ LBD/LBA/LM — null = ไม่ระบุ */
@@ -662,6 +664,7 @@ export async function listAllConnectors() {
                  SELECT MIN(created_at) FROM ${AP}.run_logs WHERE user_id = u.id AND level = 'success'
                ) t) AS age_days,
               u.id AS user_id, u.daily_cap AS daily_cap_setting,
+              NULLIF(u.post_settings->>'as_page_id', '') AS as_page_id,
               NULLIF(to_jsonb(u)->>'preferred_worker', '') AS preferred_worker,
               COALESCE((to_jsonb(u)->>'skip_warmup')::boolean, false) AS skip_warmup,
               (NULLIF(u.password, '') IS NOT NULL) AS has_password,
@@ -905,8 +908,19 @@ export async function updateScraperConnector(
 /** แก้ข้อมูลบัญชี Facebook. password ว่าง = ไม่เปลี่ยนรหัสเดิม. */
 export async function updateFacebookAccount(
   id: string,
-  c: { label: string; username: string; password: string | null; skipWarmup?: boolean; department?: string | null; dailyCap?: number },
+  c: { label: string; username: string; password: string | null; skipWarmup?: boolean; department?: string | null; dailyCap?: number; asPageId?: string },
 ) {
+  // โพสต์ในนามเพจ (เจ้าของสั่ง 15 ธ.ค. 2569) — เก็บใน post_settings ไม่แตะค่าอื่นในก้อนเดียวกัน · '' = เลิก
+  if (c.asPageId !== undefined) {
+    await q(
+      `UPDATE ${AP}.users
+          SET post_settings = CASE WHEN $2 = '' THEN COALESCE(post_settings, '{}'::jsonb) - 'as_page_id'
+                                   ELSE COALESCE(post_settings, '{}'::jsonb) || jsonb_build_object('as_page_id', $2::text) END,
+              updated_at = now()
+        WHERE id = $1`,
+      [id, c.asPageId],
+    );
+  }
   // โพสต์สูงสุดต่อวันรายบัญชี (เจ้าของสั่ง 15 ธ.ค. 2569) — ค่าที่เกินเพดานถูกตัดที่ตัวคำนวณอยู่แล้ว
   if (c.dailyCap !== undefined) {
     await q(`UPDATE ${AP}.users SET daily_cap=$2, updated_at=now() WHERE id=$1`, [id, c.dailyCap]);

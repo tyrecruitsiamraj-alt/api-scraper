@@ -3,6 +3,7 @@ import type { APIRequestContext } from '@playwright/test';
 import type { PostItem } from '../types/config';
 import { capturePostFailureArtifacts } from './capturePostFailureArtifacts';
 import { commentCaptionOnPost } from './commentCaption';
+import { composerPostsAs } from './pageIdentity';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const captionComment = require('../../server/caption-comment') as {
   splitCaption: (o: { enabled: boolean; imageAttached: boolean; caption: string; shortText?: string }) => { postText: string; commentText: string };
@@ -79,6 +80,8 @@ export interface PostToGroupOptions {
    * mode = ในตัวโพสต์มีอะไร: image_only = รูปอย่างเดียว · short_text = ข้อความสั้น (8 ธ.ค. 2569 log เคยขึ้น "รูปอย่างเดียว" กับข้อความสั้น)
    */
   captionComment?: CaptionCommentResult;
+  /** บัญชีนี้โพสต์ในนามเพจ — หน้าสร้างโพสต์ต้องขึ้นชื่อเพจนี้ ไม่ขึ้น = ไม่กดโพสต์ (pageIdentity.ts) */
+  postAsPageName?: string;
 }
 
 /** ทำให้ชื่อกลุ่มที่อ่านจากหน้าเว็บเป็นข้อความเดียวสม่ำเสมอ (ใช้วิเคราะห์ย้อนหลังได้) */
@@ -662,6 +665,13 @@ export async function postToGroup(
         console.log(`⚠️ [${userLabel}] ยังไม่เห็น dialog สร้างโพสต์ — ลองรอบถัดไป`);
         await page.keyboard.press('Escape').catch(() => {});
         continue;
+      }
+
+      if (options.postAsPageName && !(await composerPostsAs(composerDialog, options.postAsPageName))) {
+        options.skipReason = `ไม่ได้โพสต์ในนามเพจ ${options.postAsPageName} — หน้าสร้างโพสต์ขึ้นชื่ออื่น`;
+        console.log(`❌ [${userLabel}] ${options.skipReason}`);
+        await page.keyboard.press('Escape').catch(() => {});
+        return false;
       }
 
       captionEditor = await pickComposerEditorInDialog(composerDialog);

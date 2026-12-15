@@ -36,7 +36,10 @@ export function ConnectorEditButton({
   department = null,
   dailyCap = null,
   dailyCapMax = 50,
+  asPageId = null,
 }: {
+  /** Facebook: โพสต์ในนามเพจเลขนี้ */
+  asPageId?: string | null;
   /** Facebook: โพสต์สูงสุดต่อวันของบัญชีนี้ (ค่าที่ตั้งไว้) */
   dailyCap?: number | null;
   /** Facebook: ตั้งได้สูงสุดเท่าไร */
@@ -112,6 +115,18 @@ export function ConnectorEditButton({
                   className="w-24"
                 />
                 <FieldDescription>ตั้งได้ 1–{dailyCapMax} กลุ่มต่อวัน เฉพาะบัญชีนี้</FieldDescription>
+              </Field>
+            )}
+            {isFb && (
+              <Field>
+                <FieldLabel htmlFor={`${fieldId}-as-page`}>โพสต์ในนามเพจ</FieldLabel>
+                <Input
+                  id={`${fieldId}-as-page`}
+                  name="asPage"
+                  defaultValue={asPageId ? `https://www.facebook.com/profile.php?id=${asPageId}` : ''}
+                  placeholder="ลิงก์เพจ เช่น facebook.com/profile.php?id=…"
+                />
+                <FieldDescription>บัญชีนี้ต้องเป็นแอดมินเพจ เว้นว่าง = โพสต์ในนามบัญชีตัวเอง</FieldDescription>
               </Field>
             )}
             {isFb && (

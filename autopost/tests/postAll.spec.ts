@@ -24,6 +24,7 @@ import {
 } from '../src/helpers';
 import type { PostDelaySettings, DailyPlanItem } from '../src/helpers';
 import { rememberMembership, type MembershipState } from '../src/helpers/groupMembership';
+import { asPageIdFromSettings, switchToPage, type ActivePage } from '../src/helpers/pageIdentity';
 
 /** ลิงก์สมัครแยกกลุ่มจาก Jarvis — นิยามเดียวกับฝั่งเว็บ (server/group-apply-link.js) */
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -80,12 +81,15 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
     ),
   ]);
   await showWorkerLoadingPage(page, LOADING_HTML_READY);
+  /** บัญชีที่โพสต์ในนามเพจ — ชื่อเพจที่สลับแล้ว (null = โพสต์ในนามบัญชีตัวเอง) */
+  let actingPage: ActivePage | null = null;
   const ensureActivePageForUser = async (user: {
     id: string;
     name?: string;
     email?: string;
     password?: string;
     env_key?: string;
+    post_settings?: unknown;
   }): Promise<boolean> => {
     if (!activePage.isClosed()) return true;
     if (!user.email || !user.password) return false;
@@ -94,6 +98,17 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
       userLabel: user.name || user.id,
       sessionKey: String(user.env_key || user.id || user.email || 'default'),
     });
+    const asPageId = asPageIdFromSettings(user.post_settings);
+    if (asPageId) {
+      try {
+        actingPage = await switchToPage(activePage, asPageId, user.name || user.id);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.log(`❌ [${user.name || user.id}] ${msg}`);
+        await runLog({ level: 'error', message: msg, user_id: user.id }).catch(() => {});
+        return false;
+      }
+    }
     console.log(`✅ [${user.name || user.id}] กลับมาออนไลน์แล้ว ดำเนินงานต่อ`);
     return true;
   };
@@ -296,6 +311,20 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         userLabel,
         sessionKey: String(user.env_key || user.id || user.email || 'default'),
       });
+      actingPage = null;
+      const asPageId = asPageIdFromSettings(user.post_settings);
+      if (asPageId) {
+        try {
+          actingPage = await switchToPage(activePage, asPageId, userLabel);
+        } catch (e) {
+          // สลับไม่ติด = ไม่โพสต์ในนามตัวเองแทน · ข้ามบัญชีนี้ทั้งรอบ
+          const msg = e instanceof Error ? e.message : String(e);
+          console.log(`❌ [${userLabel}] ${msg}`);
+          await runLog({ level: 'error', message: msg, user_id: user.id }).catch(() => {});
+          currentUserId = null;
+          continue;
+        }
+      }
       console.log('▶️ Login สำเร็จ เริ่มโพสต์อัตโนมัติ (ไม่ต้องกด Resume)');
       currentUserId = user.id;
       postsSinceBreak = 0;
@@ -445,6 +474,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
           // ใบสั่ง "รูป + คอมเมนต์" = แคปชันไปคอมเมนต์ทุกบัญชี (ต้องคอมเมนต์ภายหลังได้ก่อน)
           captionToComment: captionToComment || (commentReady && job.caption_to_comment === true),
           commentReady,
+          postAsPageName: actingPage?.name,
         };
         posted = await postToGroup(activePage, request, postItem, gID, postOpts);
         captionResult = postOpts.captionComment ?? captionResult;

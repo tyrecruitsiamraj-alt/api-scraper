@@ -251,7 +251,7 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                                 <Button variant="outline" size="sm" type="submit">กลับมาใช้โพสต์</Button>
                               </form>
                             )}
-                            <ConnectorEditButton id={id} platform="facebook" label={c.label} username={c.username ?? ''} skipWarmup={Boolean(c.skip_warmup)} hasPassword={Boolean(c.has_password)} groupIds={c.group_ids} department={c.department} dailyCap={c.daily_cap_setting ?? null} dailyCapMax={dailyCapCeiling()} />
+                            <ConnectorEditButton id={id} platform="facebook" label={c.label} username={c.username ?? ''} skipWarmup={Boolean(c.skip_warmup)} hasPassword={Boolean(c.has_password)} groupIds={c.group_ids} department={c.department} dailyCap={c.daily_cap_setting ?? null} dailyCapMax={dailyCapCeiling()} asPageId={c.as_page_id ?? null} />
                             <form action={deleteFacebookAccountAction}>
                               <input type="hidden" name="id" value={id} />
                               <Button variant="destructive" size="sm" type="submit" aria-label={`ลบ ${c.label}`}>ลบ</Button>

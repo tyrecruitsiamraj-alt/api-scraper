@@ -19,6 +19,7 @@ import { CONTENT_DISABLED_OPERATOR_MESSAGE, isContentGenerationEnabled } from '.
 import { isBusinessUnit } from './business-units';
 import { normalizePosterExtras, normalizePosterLayout } from '../../src/core/poster-template.js';
 import type { PosterExtra, PosterLayout } from '../../src/core/poster-template.js';
+import { pageIdFromInput } from '../../src/core/fb-page-id.js';
 import {
   createAdjacentTask,
   enqueueWorkerCodeUpdate,
@@ -1397,6 +1398,14 @@ function readDailyCap(v: FormDataEntryValue | null): number | undefined {
   return Number.isFinite(n) && n >= 1 && n <= dailyCapCeiling() ? n : undefined;
 }
 
+/** ช่อง "โพสต์ในนามเพจ": undefined = ไม่มีช่องในฟอร์ม · '' = เลิก · อ่านไม่ออก = แจ้งให้แก้ */
+function readAsPageId(formData: FormData): string | undefined {
+  if (!formData.has('asPage')) return undefined;
+  const id = pageIdFromInput(formData.get('asPage'));
+  if (id === null) throw new Error('ลิงก์เพจต้องมีเลขเพจ เช่น facebook.com/profile.php?id=61500000000000');
+  return id;
+}
+
 export async function editConnectorAction(formData: FormData) {
   await requireSession();
   const id = String(formData.get('id') ?? '').trim();
@@ -1413,6 +1422,7 @@ export async function editConnectorAction(formData: FormData) {
       skipWarmup: formData.has('skipWarmup'),
       department: readBusinessUnit(formData.get('department')),
       dailyCap: readDailyCap(formData.get('dailyCap')),
+      asPageId: readAsPageId(formData),
     });
     // กลุ่มที่บัญชีโพสต์แก้จากฟอร์มเดียวกัน — ไม่ติ๊กเลย = ไม่มีกลุ่ม
     await setAccountGroups(id, formData.getAll('groupIds').map((v) => String(v)).filter(Boolean));

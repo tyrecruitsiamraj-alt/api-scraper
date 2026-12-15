@@ -19,6 +19,7 @@ import { readContentTab } from '../src/helpers/contentTabs';
 import { commentCaptionOnPost } from '../src/helpers/commentCaption';
 import type { ContentTabRead } from '../src/helpers/contentTabs';
 import type { Page } from '@playwright/test';
+import { asPageIdFromSettings, switchToPage } from '../src/helpers/pageIdentity';
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 // ผู้สนใจจากคอมเมนต์: เขียนลง DB ตรง (worker มี DATABASE_URL) — ดู server/comment-leads.js
@@ -251,6 +252,9 @@ test('collectComments', async ({ page }) => {
     userLabel: user.name || user.id,
     sessionKey: String(user.env_key || user.id || user.email || 'default'),
   });
+  // บัญชีที่โพสต์ในนามเพจ: เปิดโพสต์และตอบคอมเมนต์ในนามเพจ (pageIdentity.ts)
+  const asPageId = asPageIdFromSettings((user as { post_settings?: unknown }).post_settings);
+  if (asPageId) await switchToPage(active, asPageId, user.name || user.id);
   const excludedPhones = buildExcludedPhoneSet((user as { contact_phone?: string }).contact_phone);
   if (leadsDb) await commentLeads.ensureCommentLeadsTable(leadsDb).catch(() => {});
   let repliesLeft = AUTO_REPLY_MAX_PER_RUN;
@@ -326,6 +330,7 @@ test('collectComments', async ({ page }) => {
           userLabel: user.name || user.id,
           sessionKey: String(user.env_key || user.id || user.email || 'default'),
         });
+        if (asPageId) await switchToPage(active, asPageId, user.name || user.id);
       }
       // โพสต์ที่ยังรอดำเนินการ: เช็กแท็บก่อน ยืนยันว่าเผยแพร่แล้วเท่านั้นจึงเก็บ
       // เดิมเช็กไม่ได้ (เกินโควตากลุ่ม/ไม่เจอในแท็บ) ก็เปิดลิงก์ต่อ — โพสต์ที่ยังรอคนอื่นมองไม่เห็น หน้าเปิดเป็นฟีดกลุ่ม
@@ -565,6 +570,7 @@ test('collectComments', async ({ page }) => {
           userLabel: user.name || user.id,
           sessionKey: String(user.env_key || user.id || user.email || 'default'),
         });
+        if (asPageId) await switchToPage(active, asPageId, user.name || user.id);
         await runLog({
           level: 'warn',
           message: `[${idx}/${plan.posts.length}] แท็บปิดกลางทาง — เปิดแท็บใหม่และล็อกอินแล้ว (ทำโพสต์ถัดไปต่อ)`,
