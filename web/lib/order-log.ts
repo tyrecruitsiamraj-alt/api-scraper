@@ -2,6 +2,7 @@ import 'server-only';
 import { q } from './db';
 import { OUTCOMES, orderOutcome } from '../../src/core/order-outcome.js';
 import type { OrderOutcomeKey } from '../../src/core/order-outcome.js';
+import { ROUND_TARGET_SQL } from '../../src/core/jarvis-scrape-status.js';
 import { countGroupStatuses, linkedCount, orderGroupResults } from '../../src/core/order-groups.js';
 import { stopCodeForText, stopReasonLine } from '../../autopost/server/post-stop.js';
 import type { GroupStatusKey, OrderGroupResult } from '../../src/core/order-groups.js';
@@ -107,13 +108,16 @@ type RawOrder = {
   run_count: number; stop_code: string | null; stop_reason: string | null; stop_log: string | null;
   run_ids: string[] | null; last_finished: string | null;
   got: number | null; target: number | null;
+  queue_status: string | null; queue_ahead: number | null; wait_until: string | Date | null;
 };
 
 /**
  * คำสั่งจาก Jarvis (1 แถวใน Jarvis = 1 ใบ สั่งซ้ำเลขเดิมนับแยกใบ)
  * ใบโพสต์: รอบโพสต์ของ job ใบนี้ (jv-<เลข>) ที่สร้างหลังใบนี้และก่อนใบถัดไปของเลขเดียวกัน
  *   ดูจาก job ไม่ใช่เลข assignment — รอบที่สลับบัญชีมาโพสต์แทนได้ assignment เลขใหม่ (เดิมนับตกไป)
- * ใบ Scrap: งานค้นหาของเลขนี้ในช่วงเดียวกัน
+ * ใบ Scrap: งานค้นหาของเลขนี้ (งานเดียวต่อเลข ใช้ซ้ำทุกรอบ) + คิวค้นที่สร้างในช่วงของใบนี้
+ *   คนที่ได้ = ผ่านเกณฑ์ที่เจอในช่วงของใบนี้ · เป้า = จำนวนที่สั่งในใบนี้ (นิยามเดียวกับตัวเทียบผลที่เขียนกลับ Jarvis)
+ *   เดิมจับงานค้นหาด้วยเวลาสร้างงาน ใบสั่งซ้ำจึงไม่เจองาน ขึ้น "ยังไม่สร้างงานค้นหา" ทั้งที่รอคิวอยู่ (15 ธ.ค. 2569)
  */
 async function loadOrders(where: string, runsSince: string, params: unknown[], typeFilter: string): Promise<OrderLogRow[]> {
   const rows = await q<RawOrder>(
@@ -124,6 +128,7 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
               NULLIF(TRIM(r.job_snapshot->>'position'), '') AS position,
               NULLIF(TRIM(r.job_snapshot->>'account_name'), '') AS account,
               r.job_snapshot->'group_ids' AS group_ids,
+              ${ROUND_TARGET_SQL('r.job_snapshot')} AS round_target,
               LEAD(r.created_at) OVER (
                 PARTITION BY r.request_no, COALESCE(NULLIF(to_jsonb(r)->>'request_type', ''), 'content')
                 ORDER BY r.created_at) AS next_at
@@ -144,7 +149,13 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
             lastrun.status AS run_status, COALESCE(lastrun.active, false) AS active, lastrun.error AS run_error,
             COALESCE(lastrun.run_count, 0)::int AS run_count, lastrun.stop_code, lastrun.stop_reason, stoplog.message AS stop_log,
             lastrun.run_ids, lastrun.last_finished,
-            t.id::text AS task_id, t.status AS task_status, t.progress_got AS got, t.progress_target AS target
+            t.id::text AS task_id, t.status AS task_status,
+            (SELECT count(*)::int FROM scrape_task_candidates c
+              WHERE c.task_id = t.id AND c.qualification_status = 'qualified'
+                AND c.first_matched_at >= req.created_at AND (req.next_at IS NULL OR c.first_matched_at < req.next_at)) AS got,
+            COALESCE(req.round_target, t.progress_target) AS target,
+            wq.status AS queue_status, pos.ahead AS queue_ahead,
+            CASE WHEN wq.available_at > now() THEN wq.available_at END AS wait_until
        FROM req
        LEFT JOIN LATERAL (
          SELECT (array_agg(ru.status ORDER BY ru.created_at DESC))[1] AS status,
@@ -171,13 +182,26 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
           ORDER BY l.created_at DESC LIMIT 1
        ) stoplog ON true
        LEFT JOIN LATERAL (
-         SELECT st.id, st.status, st.progress_got, st.progress_target FROM scrape_tasks st
+         SELECT st.id, st.status, st.progress_target FROM scrape_tasks st
           WHERE req.type = 'scraping'
             AND st.source_request_no = req.request_no
-            AND st.created_at >= req.created_at - interval '1 minute'
-            AND (req.next_at IS NULL OR st.created_at < req.next_at)
+            AND st.created_at < COALESCE(req.next_at, 'infinity')
           ORDER BY st.created_at DESC LIMIT 1
        ) t ON true
+       LEFT JOIN LATERAL (
+         SELECT w.status, w.connector_key, w.priority, w.created_at, w.available_at FROM work_queue w
+          WHERE t.id IS NOT NULL AND w.type = 'scrape' AND w.ref_id = t.id::text
+            AND w.created_at >= req.created_at - interval '1 minute'
+            AND (req.next_at IS NULL OR w.created_at < req.next_at)
+          ORDER BY w.created_at DESC LIMIT 1
+       ) wq ON true
+       -- ลำดับในคิว: บัญชีเว็บหางานเดียวกันค้นทีละงาน เรียงแบบเดียวกับเครื่องค้นหยิบงาน (priority แล้วเวลาสั่ง)
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS ahead FROM work_queue o
+          WHERE wq.status = 'queued' AND o.status = 'queued' AND o.connector_key = wq.connector_key
+            AND o.available_at <= now()
+            AND (o.priority > wq.priority OR (o.priority = wq.priority AND o.created_at < wq.created_at))
+       ) pos ON true
       WHERE ${where}
         AND ${typeFilter}
       ORDER BY req.created_at DESC`,
@@ -194,6 +218,10 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
       posted_groups: linked,
       task_status: r.task_status,
       got: r.got,
+      queue_status: r.queue_status,
+      queue_position: r.queue_status === 'queued' ? Number(r.queue_ahead ?? 0) + 1 : null,
+      wait_until: r.wait_until,
+      notes: r.notes,
     });
     return {
       id: r.id,

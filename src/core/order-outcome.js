@@ -21,6 +21,10 @@ export const OUTCOMES = [
  *   posted_groups?: number,         // โพสต์: กลุ่มที่ได้ลิงก์โพสต์
  *   task_status?: string | null,    // Scrap: สถานะงานค้นหา (idle/queued/running/done/partial/error)
  *   got?: number | null,            // Scrap: ได้คนกี่คน
+ *   queue_status?: string | null,   // Scrap: คิวค้นของรอบนี้ (queued/running/done/partial/error/cancelled)
+ *   queue_position?: number | null, // Scrap: ลำดับในคิวของบัญชีเดียวกัน (1 = คิวถัดไป)
+ *   wait_until?: string | null,     // Scrap: คิวรอโควต้า/เน็ต จะค้นต่อเวลานี้ (ISO)
+ *   notes?: string | null,          // Scrap: notes ในใบ Jarvis ("ได้ครบ:" / "เจอบางส่วน:")
  * }} o
  * @returns {{ outcome: 'waiting'|'working'|'done'|'partial'|'failed'|'cancelled', stage: string }}
  */
@@ -28,7 +32,14 @@ export function orderOutcome(o) {
   const js = String(o.jarvis_status || '');
   // คนสั่งยกเลิกใน Jarvis (ใบค้างแล้วสั่งใหม่) — ไม่นับเป็นไม่สำเร็จ
   if (js === 'cancelled') return { outcome: 'cancelled', stage: 'คนสั่งยกเลิกใน Jarvis' };
-  if (o.type === 'scraping') return scrapeOutcome(js, o.task_status ?? null, Number(o.got ?? 0));
+  if (o.type === 'scraping') {
+    return scrapeOutcome(js, o.task_status ?? null, Number(o.got ?? 0), {
+      queue: o.queue_status ?? null,
+      position: Number(o.queue_position ?? 0),
+      waitUntil: o.wait_until ?? null,
+      notes: String(o.notes ?? ''),
+    });
+  }
   return postOutcome(js, o.run_status ?? null, Number(o.posted_groups ?? 0));
 }
 
@@ -44,12 +55,44 @@ function postOutcome(js, run, posted) {
   return { outcome: 'working', stage: 'รอบโพสต์จบแล้ว กำลังสรุปผล' };
 }
 
-function scrapeOutcome(js, task, got) {
+/** เวลาไทยสั้น ๆ เช่น "16 ธ.ค. 08:00" */
+function thaiTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+/**
+ * คิวค้นของรอบนี้ (ไม่ใช่สถานะงานค้นหา) — งานค้นหามีงานเดียวต่อเลขใบขอ ใช้ซ้ำทุกรอบที่สั่งใหม่
+ * เจ้าของ 15 ธ.ค. 2569: สั่ง 24 ใบพร้อมกัน ใบที่รอคิวขึ้น "รับคำสั่งแล้ว ยังไม่สร้างงานค้นหา" ดูเหมือนค้าง
+ * บัญชีเว็บหางานค้นได้ทีละใบ จึงบอกลำดับในคิวของบัญชีนั้นแทน
+ */
+function queueStage({ queue, position, waitUntil }) {
+  if (queue === 'queued') {
+    if (waitUntil) {
+      const at = thaiTime(waitUntil);
+      return { outcome: 'waiting', stage: at ? `รอคิว ค้นต่อเอง ${at}` : 'รอคิว ค้นต่อเอง' };
+    }
+    return { outcome: 'waiting', stage: position > 0 ? `รอคิว ลำดับที่ ${position}` : 'รอคิว' };
+  }
+  if (queue === 'running') return { outcome: 'working', stage: 'กำลังค้นหา' };
+  if (queue) return { outcome: 'working', stage: 'ค้นหาเสร็จ กำลังสรุปผล' };
+  return null;
+}
+
+function scrapeOutcome(js, task, got, round = {}) {
   if (js === 'rejected') return { outcome: 'failed', stage: 'ตีกลับให้แก้' };
+  // ใบที่ปิดแล้ว: ผลของรอบนี้อยู่ใน notes (ตัวเทียบผลคอยแก้ให้ตรงจำนวนจริง) ไม่ใช่สถานะงานค้นหาตอนนี้
+  if (js === 'completed' && round.notes?.startsWith('ได้ครบ:')) return { outcome: 'done', stage: 'ค้นหาเสร็จ ได้ครบ' };
+  if (js === 'completed' && round.notes?.startsWith('เจอบางส่วน:')) return { outcome: 'partial', stage: 'ค้นหาเสร็จ ได้ไม่ครบ' };
+  if (js === 'in_progress') {
+    const q = queueStage(round);
+    if (q) return q;
+  }
   if (!task) return js === 'pending'
     ? { outcome: 'waiting', stage: 'ยังไม่เริ่มค้นหา' }
     : { outcome: 'waiting', stage: 'รับคำสั่งแล้ว ยังไม่สร้างงานค้นหา' };
-  if (task === 'queued') return { outcome: 'working', stage: 'รอเครื่องค้นหา' };
+  if (task === 'queued') return { outcome: 'waiting', stage: 'รอคิว' };
   if (task === 'running') return { outcome: 'working', stage: 'กำลังค้นหา' };
   if (task === 'idle') return { outcome: 'waiting', stage: 'ยังไม่เริ่มค้นหา' };
   if (task === 'done' || task === 'completed') return { outcome: 'done', stage: 'ค้นหาเสร็จ ได้ครบ' };

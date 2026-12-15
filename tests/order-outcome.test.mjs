@@ -41,3 +41,30 @@ test('ใบที่ยกเลิกใน Jarvis นับแยก ไม�
   assert.equal(post('cancelled'), 'cancelled');
   assert.equal(scrap('cancelled', 'error'), 'cancelled');
 });
+
+// เจ้าของ 15 ธ.ค. 2569: สั่ง 24 ใบพร้อมกัน ใบที่รอคิวขึ้น "ยังไม่สร้างงานค้นหา" ดูเหมือนค้าง — ต้องบอกลำดับคิว
+test('ใบ Scrap ที่รอคิว บอกลำดับในคิว ไม่ใช่ "ยังไม่สร้างงานค้นหา"', () => {
+  const scrapRound = (o) => orderOutcome({ type: 'scraping', jarvis_status: 'in_progress', ...o });
+  // งานค้นหาเป็นของรอบก่อน (done) แต่รอบนี้รอคิวอยู่ → ดูคิวของรอบนี้
+  assert.deepEqual(scrapRound({ task_status: 'done', queue_status: 'queued', queue_position: 3 }), { outcome: 'waiting', stage: 'รอคิว ลำดับที่ 3' });
+  assert.equal(scrapRound({ queue_status: 'queued', wait_until: '2026-12-16T01:00:00Z' }).stage, 'รอคิว ค้นต่อเอง 16 ธ.ค. 08:00');
+  assert.deepEqual(scrapRound({ task_status: 'done', queue_status: 'running' }), { outcome: 'working', stage: 'กำลังค้นหา' });
+  assert.equal(scrapRound({ task_status: 'queued' }).stage, 'รอคิว');
+  assert.doesNotMatch(scrapRound({ task_status: 'done', queue_status: 'queued', queue_position: 1 }).stage, /ยังไม่สร้าง/);
+});
+
+test('ใบ Scrap ที่ปิดแล้ว ใช้ผลในใบรอบนั้น ไม่ใช่สถานะงานค้นหาตอนนี้ (งานเดียวใช้ซ้ำทุกรอบ)', () => {
+  const closed = (notes, task_status) => orderOutcome({ type: 'scraping', jarvis_status: 'completed', notes, task_status }).outcome;
+  assert.equal(closed('ได้ครบ: ผ่านเกณฑ์ 13/13 คน', 'running'), 'done');
+  assert.equal(closed('เจอบางส่วน: ผ่านเกณฑ์ 4/15 คน', 'done'), 'partial');
+});
+
+test('หน้าคำสั่งงานจับคิวค้นตามช่วงของใบ และนับคนกับเป้าตามรอบ', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../web/lib/order-log.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /st\.created_at >= req\.created_at/);
+  assert.match(src, /w\.ref_id = t\.id::text\s+AND w\.created_at >= req\.created_at - interval '1 minute'/);
+  assert.match(src, /o\.priority > wq\.priority OR \(o\.priority = wq\.priority AND o\.created_at < wq\.created_at\)/);
+  assert.match(src, /c\.first_matched_at >= req\.created_at AND \(req\.next_at IS NULL OR c\.first_matched_at < req\.next_at\)/);
+  assert.match(src, /ROUND_TARGET_SQL\('r\.job_snapshot'\)/);
+});
