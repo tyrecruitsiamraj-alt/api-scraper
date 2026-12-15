@@ -40,7 +40,7 @@ import { extractAttachment } from './core/ollama.js';
 import { hasPdfTool, ocrModel } from './core/ai-models.js';
 import { contactsFromText } from './core/contacts.js';
 import { finalizeCandidateRecord, hasUsefulEducation, hasUsefulWorkExperience } from './providers/jobbkk/parser.js';
-import { acceptedPositionsForTitle, keepLevelTerms, qualifyingPositions, suggestAdjacentPositions, positionsFromDescription } from './core/job-family.js';
+import { acceptedPositionsForTitle, keepLevelTerms, qualifyingPositions, suggestAdjacentPositions, positionsFromDescription, titleUsableAsRole } from './core/job-family.js';
 import { resolveSearchIdentityFromDescription } from '../web/lib/scrape-intake.js';
 import { filterZeroYieldExpansionTerms } from './core/scrape-failure-learning.js';
 import { isZeroYieldRound, zeroYieldNote } from './core/zero-yield.js';
@@ -297,11 +297,16 @@ export async function runTask(t, runtime) {
           from_description: jobDesc, positions: descPositions, target, sourcing_spec: qualificationSpec,
         });
       } catch { /* non-fatal */ }
-    } else if (searchIdentity.searchTitle || searchIdentity.keyword) {
+    } else if (titleUsableAsRole(searchIdentity.searchTitle) || searchIdentity.keyword) {
       // AI ปิด/ล้ม → ค้นด้วยชื่อตำแหน่ง/คำค้นที่คนใส่ในใบขอ (เนื้องานทั้งก้อนใช้เป็นคำค้นไม่ได้ เว็บไม่รับ)
-      if (searchIdentity.searchTitle) criteria.position = searchIdentity.searchTitle;
-      else criteria.keyword = searchIdentity.keyword;
-      console.warn(`  ⚠️ แปลงเนื้องานไม่ได้ (AI ปิด/ล้ม) — ค้นด้วยตำแหน่งในใบขอ "${searchIdentity.searchTitle || searchIdentity.keyword}"`);
+      // ชื่อใบที่ไม่ใช่ชื่อตำแหน่ง เช่น "ทั่วไป" ไม่เอามาค้น (15 ธ.ค. 2569)
+      const fallbackTitle = titleUsableAsRole(searchIdentity.searchTitle) ? searchIdentity.searchTitle : '';
+      if (fallbackTitle) criteria.position = fallbackTitle;
+      else {
+        delete criteria.position;
+        criteria.keyword = searchIdentity.keyword;
+      }
+      console.warn(`  ⚠️ แปลงเนื้องานไม่ได้ (AI ปิด/ล้ม) — ค้นด้วยตำแหน่งในใบขอ "${fallbackTitle || searchIdentity.keyword}"`);
     } else {
       const error = 'AI แปลงเนื้องานเป็นชื่อตำแหน่งไม่ได้ และใบขอไม่มีชื่อตำแหน่ง ใส่ชื่อตำแหน่งแล้วกดรันใหม่';
       await finishTask(t.id, { status: 'error', phase: 'error', runId: t.last_run_id, error });

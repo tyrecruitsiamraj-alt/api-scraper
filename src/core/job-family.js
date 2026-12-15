@@ -182,9 +182,33 @@ const KNOWN_DESCRIPTION_PLANS = [
  * - คำค้นแรก = ตำแหน่งในพจนานุกรมที่อยู่ในชื่อ (ยาวสุด) เช่น "พนักงานขับรถ นายไทย" → "พนักงานขับรถ" · ไม่รู้จัก = ชื่อตำแหน่งเอง
  * ชื่อตำแหน่งเต็มเข้ารายการตำแหน่งที่นับว่าตรงสายเสมอ (titleTerm) — ผู้เรียกใส่ใน accepted_positions
  */
+/**
+ * ชื่อใบที่ไม่ใช่ชื่อตำแหน่ง (15 ธ.ค. 2569): ใบ One Bangkok ตั้งชื่อ "ทั่วไป" — ค้นคำนี้ได้คนทุกสาย
+ * และนับว่าตรงสายกับทุกคนที่เคยเป็น "พนักงานทั่วไป" · ใช้ทั้งค้นและนับผ่านไม่ได้
+ */
+const NOT_A_TITLE = /^(?:ทั่วไป|งานทั่วไป|ตำแหน่งทั่วไป|อื่น\s*ๆ|อื่นๆ|ไม่ระบุ|-+)$/u;
+export function titleUsableAsRole(title) {
+  const t = String(title ?? '').replace(/\s+/g, ' ').trim();
+  return Boolean(t) && !NOT_A_TITLE.test(t);
+}
+
+/**
+ * ชื่อใบที่เอาไปค้นในเว็บหางานได้ตรง ๆ: เป็นชื่อตำแหน่ง ไม่มีอังกฤษ ไม่ยาวเกิน (กติกาเดียวกับคำค้นจาก AI)
+ * เช่น "A/Reception" ใช้นับผ่านได้ แต่ไม่เอาไปค้น เพราะเรซูเม่ส่วนใหญ่เขียนตำแหน่งเป็นไทย
+ */
+export function titleUsableAsSearchTerm(title) {
+  const t = String(title ?? '').replace(/\s+/g, ' ').trim();
+  return titleUsableAsRole(t) && !/[A-Za-z]/.test(t) && t.length <= 22;
+}
+
+/** งานหัวหน้าต้องมีคำค้นอย่างน้อยเท่านี้ — 15 ธ.ค. 2569 ใบ "ช่างเทคนิค" เหลือคำเดียว "ช่างควบคุมงาน" */
+const MIN_SUPERVISOR_TERMS = 3;
+
 export function anchorPlanToTitle(plan, title) {
   const t = String(title ?? '').replace(/\s+/g, ' ').trim();
   if (!t || !plan) return plan;
+  if (!titleUsableAsRole(t)) return plan;
+  const searchTitle = titleUsableAsSearchTerm(t) ? t : '';
   const titlePlan = knownPositionsFromDescription(t);
   let anchored = plan;
   if (titlePlan && plan.family && titlePlan.family !== plan.family) {
@@ -203,14 +227,15 @@ export function anchorPlanToTitle(plan, title) {
   // ห้ามเอาชื่อระดับพนักงานกลับมาเป็นคำค้นหรือนับว่าผ่าน (เจ้าของ 16 พ.ย. 2569 "ค้นหาคนสวน ต่อให้เจอก็ไม่ตอบโจทย์")
   if (anchored.level === 'supervisor') {
     const titleIsSupervisor = keepLevelTerms([t], 'supervisor').length > 0;
-    let positions = keepLevelTerms([titleIsSupervisor ? t : inTitle || t, ...anchored.positions], 'supervisor');
-    if (!positions.length) {
-      const core = (inTitle || t).replace(/^(?:เจ้าหน้าที่|พนักงาน)\s*/u, '').trim();
-      positions = cleanList([`หัวหน้า${core}`, 'หัวหน้าช่าง', 'หัวหน้างาน', 'ผู้ควบคุมงาน']);
+    let positions = keepLevelTerms([titleIsSupervisor ? searchTitle : inTitle || searchTitle, ...anchored.positions], 'supervisor');
+    if (positions.length < MIN_SUPERVISOR_TERMS) {
+      const core = (inTitle || searchTitle).replace(/^(?:เจ้าหน้าที่|พนักงาน)\s*/u, '').trim();
+      const extra = [core ? `หัวหน้า${core}` : '', !core || core.startsWith('ช่าง') ? 'หัวหน้าช่าง' : '', 'หัวหน้างาน', 'ผู้ควบคุมงาน'];
+      positions = positions.length ? cleanList([...positions, ...extra]) : cleanList(extra);
     }
     return { ...anchored, positions, titleTerm: titleIsSupervisor ? t : undefined };
   }
-  return { ...anchored, positions: cleanList([inTitle || t, ...anchored.positions]), titleTerm: t };
+  return { ...anchored, positions: cleanList([inTitle || searchTitle, ...anchored.positions]), titleTerm: t };
 }
 
 /**
