@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import Link from 'next/link';
 import { deleteConnectorAction, deleteFacebookAccountAction, returnToPostingAction, setAccountProvinceAction, setAccountWorkerAction, setCaptionInCommentAction, toggleConnectorAction } from '@/lib/actions';
 import { isRetiredReason } from '../../../../../autopost/server/fb-limit-pause.js';
-import { isNurtureReason } from '../../../../../autopost/server/post-pacing.js';
+import { dailyCapCeiling, isNurtureReason } from '../../../../../autopost/server/post-pacing.js';
 import { knownWorkerNames, listAllConnectors } from '@/lib/repo';
 import type { UnifiedConnectorRow } from '@/lib/repo';
 import { ConnectorEditButton } from '@/components/ConnectorEditButton';
@@ -251,7 +251,7 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                                 <Button variant="outline" size="sm" type="submit">กลับมาใช้โพสต์</Button>
                               </form>
                             )}
-                            <ConnectorEditButton id={id} platform="facebook" label={c.label} username={c.username ?? ''} skipWarmup={Boolean(c.skip_warmup)} hasPassword={Boolean(c.has_password)} groupIds={c.group_ids} department={c.department} />
+                            <ConnectorEditButton id={id} platform="facebook" label={c.label} username={c.username ?? ''} skipWarmup={Boolean(c.skip_warmup)} hasPassword={Boolean(c.has_password)} groupIds={c.group_ids} department={c.department} dailyCap={c.daily_cap_setting ?? null} dailyCapMax={dailyCapCeiling()} />
                             <form action={deleteFacebookAccountAction}>
                               <input type="hidden" name="id" value={id} />
                               <Button variant="destructive" size="sm" type="submit" aria-label={`ลบ ${c.label}`}>ลบ</Button>

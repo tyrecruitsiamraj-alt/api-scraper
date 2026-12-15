@@ -1391,6 +1391,12 @@ export async function deleteConnectorAction(formData: FormData) {
 }
 
 /** แก้ไข connector (Scraper หรือ Facebook) — password ว่าง = คงรหัสเดิม. */
+/** โพสต์สูงสุดต่อวันจากฟอร์ม — ว่าง/ไม่ใช่ตัวเลข/นอกช่วง 1..เพดาน = ไม่เปลี่ยน */
+function readDailyCap(v: FormDataEntryValue | null): number | undefined {
+  const n = Number.parseInt(String(v ?? '').trim(), 10);
+  return Number.isFinite(n) && n >= 1 && n <= dailyCapCeiling() ? n : undefined;
+}
+
 export async function editConnectorAction(formData: FormData) {
   await requireSession();
   const id = String(formData.get('id') ?? '').trim();
@@ -1406,6 +1412,7 @@ export async function editConnectorAction(formData: FormData) {
       password: password ? encryptFacebookPassword(password) : null,
       skipWarmup: formData.has('skipWarmup'),
       department: readBusinessUnit(formData.get('department')),
+      dailyCap: readDailyCap(formData.get('dailyCap')),
     });
     // กลุ่มที่บัญชีโพสต์แก้จากฟอร์มเดียวกัน — ไม่ติ๊กเลย = ไม่มีกลุ่ม
     await setAccountGroups(id, formData.getAll('groupIds').map((v) => String(v)).filter(Boolean));

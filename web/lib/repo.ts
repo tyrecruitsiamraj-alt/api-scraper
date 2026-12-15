@@ -587,6 +587,8 @@ export type UnifiedConnectorRow = {
   skip_warmup: boolean | null;
   /** มีรหัสผ่านบันทึกไว้แล้ว (ไม่ส่งตัวรหัสออกไป) */
   has_password: boolean;
+  /** Facebook: โพสต์สูงสุดต่อวันที่ตั้งไว้ (daily_cap คือค่าที่โพสต์ได้จริงวันนี้) */
+  daily_cap_setting?: number | null;
   /** Facebook: id กลุ่มในคลังที่บัญชีนี้โพสต์ — scraper เป็น [] */
   group_ids: string[];
   /** รหัสธุรกิจ LBD/LBA/LM — null = ไม่ระบุ */
@@ -903,8 +905,12 @@ export async function updateScraperConnector(
 /** แก้ข้อมูลบัญชี Facebook. password ว่าง = ไม่เปลี่ยนรหัสเดิม. */
 export async function updateFacebookAccount(
   id: string,
-  c: { label: string; username: string; password: string | null; skipWarmup?: boolean; department?: string | null },
+  c: { label: string; username: string; password: string | null; skipWarmup?: boolean; department?: string | null; dailyCap?: number },
 ) {
+  // โพสต์สูงสุดต่อวันรายบัญชี (เจ้าของสั่ง 15 ธ.ค. 2569) — ค่าที่เกินเพดานถูกตัดที่ตัวคำนวณอยู่แล้ว
+  if (c.dailyCap !== undefined) {
+    await q(`UPDATE ${AP}.users SET daily_cap=$2, updated_at=now() WHERE id=$1`, [id, c.dailyCap]);
+  }
   if (c.department !== undefined) {
     await q(`ALTER TABLE ${AP}.users ADD COLUMN IF NOT EXISTS department VARCHAR(16)`);
     await q(`UPDATE ${AP}.users SET department=$2, updated_at=now() WHERE id=$1`, [id, c.department]);

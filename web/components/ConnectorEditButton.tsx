@@ -34,7 +34,13 @@ export function ConnectorEditButton({
   groups = [],
   groupIds = [],
   department = null,
+  dailyCap = null,
+  dailyCapMax = 50,
 }: {
+  /** Facebook: โพสต์สูงสุดต่อวันของบัญชีนี้ (ค่าที่ตั้งไว้) */
+  dailyCap?: number | null;
+  /** Facebook: ตั้งได้สูงสุดเท่าไร */
+  dailyCapMax?: number;
   /** ธุรกิจของบัญชี LBD/LBA/LM */
   department?: string | null;
   id: string;
@@ -93,6 +99,21 @@ export function ConnectorEditButton({
                 {hasPassword ? 'บันทึกรหัสผ่านไว้แล้ว ระบบไม่โชว์รหัสเดิม เว้นว่างไว้ถ้าจะใช้รหัสเดิม' : 'ยังไม่มีรหัสผ่าน'}
               </FieldDescription>
             </Field>
+            {isFb && (
+              <Field>
+                <FieldLabel htmlFor={`${fieldId}-daily-cap`}>โพสต์สูงสุดต่อวัน</FieldLabel>
+                <Input
+                  id={`${fieldId}-daily-cap`}
+                  name="dailyCap"
+                  type="number"
+                  min={1}
+                  max={dailyCapMax}
+                  defaultValue={dailyCap ?? undefined}
+                  className="w-24"
+                />
+                <FieldDescription>ตั้งได้ 1–{dailyCapMax} กลุ่มต่อวัน เฉพาะบัญชีนี้</FieldDescription>
+              </Field>
+            )}
             {isFb && (
               <Field orientation="horizontal">
                 <Checkbox id={`${fieldId}-skip-warmup`} name="skipWarmup" value="1" defaultChecked={skipWarmup} />
