@@ -20,6 +20,8 @@ export interface PostLogData {
   group_id?: string;
   /** โพสต์รูปอย่างเดียว: แคปชันที่จะคอมเมนต์ใต้โพสต์ (server/caption-comment.js) */
   caption_comment?: string;
+  /** โพสต์ในนามเพจเลขนี้ · ไม่ใส่ = ในนามบัญชีตัวเอง */
+  as_page_id?: string;
 }
 
 /**

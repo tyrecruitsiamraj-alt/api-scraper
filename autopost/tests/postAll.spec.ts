@@ -24,7 +24,7 @@ import {
 } from '../src/helpers';
 import type { PostDelaySettings, DailyPlanItem } from '../src/helpers';
 import { rememberMembership, type MembershipState } from '../src/helpers/groupMembership';
-import { asPageIdFromSettings, switchToPage, type ActivePage } from '../src/helpers/pageIdentity';
+import { actAsPersonal, switchToPage, type ActivePage } from '../src/helpers/pageIdentity';
 
 /** ลิงก์สมัครแยกกลุ่มจาก Jarvis — นิยามเดียวกับฝั่งเว็บ (server/group-apply-link.js) */
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -81,7 +81,7 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
     ),
   ]);
   await showWorkerLoadingPage(page, LOADING_HTML_READY);
-  /** บัญชีที่โพสต์ในนามเพจ — ชื่อเพจที่สลับแล้ว (null = โพสต์ในนามบัญชีตัวเอง) */
+  /** กำลังโพสต์ในนามเพจไหน (null = ในนามบัญชีตัวเอง) — สลับเมื่อครบเพดานบัญชีตัวเอง */
   let actingPage: ActivePage | null = null;
   const ensureActivePageForUser = async (user: {
     id: string;
@@ -89,7 +89,6 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
     email?: string;
     password?: string;
     env_key?: string;
-    post_settings?: unknown;
   }): Promise<boolean> => {
     if (!activePage.isClosed()) return true;
     if (!user.email || !user.password) return false;
@@ -98,10 +97,10 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
       userLabel: user.name || user.id,
       sessionKey: String(user.env_key || user.id || user.email || 'default'),
     });
-    const asPageId = asPageIdFromSettings(user.post_settings);
-    if (asPageId) {
+    // ล็อกอินใหม่เริ่มในนามตัวเองเสมอ — ถ้ากำลังลงในนามเพจอยู่ สลับกลับเป็นเพจ
+    if (actingPage) {
       try {
-        actingPage = await switchToPage(activePage, asPageId, user.name || user.id);
+        actingPage = await switchToPage(activePage, actingPage.id, user.name || user.id);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         console.log(`❌ [${user.name || user.id}] ${msg}`);
@@ -312,23 +311,22 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         sessionKey: String(user.env_key || user.id || user.email || 'default'),
       });
       actingPage = null;
-      const asPageId = asPageIdFromSettings(user.post_settings);
-      if (asPageId) {
-        try {
-          actingPage = await switchToPage(activePage, asPageId, userLabel);
-        } catch (e) {
-          // สลับไม่ติด = ไม่โพสต์ในนามตัวเองแทน · ข้ามบัญชีนี้ทั้งรอบ
-          const msg = e instanceof Error ? e.message : String(e);
-          console.log(`❌ [${userLabel}] ${msg}`);
-          await runLog({ level: 'error', message: msg, user_id: user.id }).catch(() => {});
-          currentUserId = null;
-          continue;
-        }
-      }
       console.log('▶️ Login สำเร็จ เริ่มโพสต์อัตโนมัติ (ไม่ต้องกด Resume)');
       currentUserId = user.id;
       postsSinceBreak = 0;
       activePostSettings = user.post_settings;
+    }
+
+    /**
+     * บัญชีที่มีเพจ (เจ้าของ 15 ธ.ค. 2569): ลงในนามตัวเองก่อนจนครบเพดานบัญชี แล้วสลับเป็นเพจลงต่อ
+     * personalLeft = ยังลงในนามตัวเองได้อีกกี่กลุ่มวันนี้ · ไม่มีเพจ = ไม่จำกัดตรงนี้ (เพดานรวมคุมที่แผนแล้ว)
+     */
+    const pageIdForRun = plan?.as_page_id ?? null;
+    let personalLeft =
+      pageIdForRun && plan?.cap_personal != null ? Math.max(0, plan.cap_personal - (plan.posted_today_personal ?? 0)) : Infinity;
+    if (actingPage && personalLeft > 0) {
+      await actAsPersonal(activePage, userLabel);
+      actingPage = null;
     }
 
     // แผนของรอบนี้ตามลำดับที่จะโพสต์ — หน้าเว็บใช้บอกว่าสั่งกี่กลุ่มและกำลังโพสต์กลุ่มที่เท่าไร
@@ -438,6 +436,23 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         post_bg: job.post_bg ? Number(job.post_bg) : undefined,
       };
       const gID = item.fb_group_id;
+      // ครบเพดานบัญชีตัวเองแล้ว → สลับเป็นเพจ · สลับไม่ติด = หยุดส่วนที่เหลือ ไม่ลงในนามตัวเองเกินเพดาน
+      if (pageIdForRun && personalLeft <= 0 && !actingPage && !activePage.isClosed()) {
+        try {
+          actingPage = await switchToPage(activePage, pageIdForRun, userLabel);
+          await runLog({
+            level: 'info',
+            message: `ครบเพดานบัญชีตัวเองแล้ว — ลงต่อในนามเพจ ${actingPage.name}`,
+            user_id: user.id,
+            meta: { kind: 'as_page', page_id: actingPage.id },
+          });
+        } catch (e) {
+          const msg = `${e instanceof Error ? e.message : String(e)} — ยังเหลือ ${planItems.length - planIndex} กลุ่มที่ไม่ได้ลง`;
+          console.log(`❌ [${userLabel}] ${msg}`);
+          await runLog({ level: 'error', message: msg, user_id: user.id, meta: { kind: 'run_stop', code: 'account' } });
+          break;
+        }
+      }
       await runLog({
         level: 'info',
         message: `กำลังโพสต์ลงกลุ่ม ${gID}`,
@@ -463,7 +478,8 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         );
         const postOpts: Parameters<typeof postToGroup>[4] = {
           userLabel,
-          posterName: user.poster_name || user.name || 'Poster',
+          // ลงในนามเพจ: บอทหาโพสต์ที่เพิ่งลงจากชื่อผู้โพสต์ = ชื่อเพจ
+          posterName: actingPage?.name || user.poster_name || user.name || 'Poster',
           sheetUrl: item.sheet_url || DEFAULT_SHEET_URL || user.sheet_url || '',
           blacklistGroups: user.blacklist_groups,
           assignmentId: item.assignment_id,
@@ -472,9 +488,11 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
           groupId: gID,
           joinBudget,
           // ใบสั่ง "รูป + คอมเมนต์" = แคปชันไปคอมเมนต์ทุกบัญชี (ต้องคอมเมนต์ภายหลังได้ก่อน)
-          captionToComment: captionToComment || (commentReady && job.caption_to_comment === true),
+          // ลงในนามเพจไม่คอมเมนต์แคปชันภายหลัง — ตัวเก็บคอมเมนต์ทำงานในนามบัญชีตัวเอง คอมเมนต์จะไม่ใช่ของเพจ
+          captionToComment: !actingPage && (captionToComment || (commentReady && job.caption_to_comment === true)),
           commentReady,
           postAsPageName: actingPage?.name,
+          postAsPageId: actingPage?.id,
         };
         posted = await postToGroup(activePage, request, postItem, gID, postOpts);
         captionResult = postOpts.captionComment ?? captionResult;
@@ -506,8 +524,12 @@ test('Dynamic Post: รันโพสต์ตาม Assignments', async ({ pag
         }
       }
       // หน้าเว็บนับว่าบัญชีนี้เข้าร่วมกลุ่มไหนแล้ว (19 พ.ย. 2569) — โพสต์ได้ = เป็นสมาชิก · ยังไม่เป็น = จดเหตุ
-      if (posted) await rememberMembership(user.id, gID, membership?.visitor ? 'visitor' : 'member');
-      else if (membership && membership.state !== 'member') await rememberMembership(user.id, gID, membership.state as MembershipState, membership.message);
+      // สมาชิกภาพที่จำไว้เป็นของบัญชีตัวเอง — ตอนลงในนามเพจไม่จด (เพจกับบัญชีเป็นสมาชิกคนละกลุ่ม)
+      if (!actingPage) {
+        if (posted) await rememberMembership(user.id, gID, membership?.visitor ? 'visitor' : 'member');
+        else if (membership && membership.state !== 'member') await rememberMembership(user.id, gID, membership.state as MembershipState, membership.message);
+      }
+      if (posted && !actingPage) personalLeft -= 1;
       if (posted) {
         totalPosted += 1;
         failStreak = 0;

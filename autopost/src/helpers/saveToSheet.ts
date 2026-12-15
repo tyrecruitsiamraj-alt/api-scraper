@@ -158,6 +158,8 @@ export interface SaveToSheetOptions {
   customerPhone?: string;
   /** โพสต์รูปอย่างเดียว: แคปชันที่จะคอมเมนต์ใต้โพสต์ — เก็บลงแถว post_logs */
   captionComment?: string;
+  /** โพสต์ในนามเพจเลขนี้ — นับเพดานเพจแยกจากบัญชี */
+  asPageId?: string;
 }
 
 async function pushPostRecord(
@@ -210,6 +212,7 @@ async function pushPostRecord(
       job_id: postLogOpts.jobId,
       group_id: postLogOpts.groupId,
       caption_comment: postLogOpts.captionComment,
+      as_page_id: postLogOpts.asPageId,
     });
   }
 }
@@ -467,6 +470,7 @@ export async function saveToSheet(
         job_id: postLogOpts.jobId,
         group_id: postLogOpts.groupId || gID,
         caption_comment: postLogOpts.captionComment,
+        as_page_id: postLogOpts.asPageId,
       });
     }
   } catch (err) {

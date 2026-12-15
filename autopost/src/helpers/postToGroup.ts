@@ -82,6 +82,8 @@ export interface PostToGroupOptions {
   captionComment?: CaptionCommentResult;
   /** บัญชีนี้โพสต์ในนามเพจ — หน้าสร้างโพสต์ต้องขึ้นชื่อเพจนี้ ไม่ขึ้น = ไม่กดโพสต์ (pageIdentity.ts) */
   postAsPageName?: string;
+  /** เลขเพจที่โพสต์ในนาม — บันทึกลง post_logs.as_page_id */
+  postAsPageId?: string;
 }
 
 /** ทำให้ชื่อกลุ่มที่อ่านจากหน้าเว็บเป็นข้อความเดียวสม่ำเสมอ (ใช้วิเคราะห์ย้อนหลังได้) */
@@ -904,6 +906,7 @@ export async function postToGroup(
               jobId: options.jobId,
               groupId: options.groupId || gID,
               captionComment: commentText || undefined,
+              asPageId: options.postAsPageId,
             }
           : undefined;
       try {

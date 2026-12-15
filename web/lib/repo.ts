@@ -683,7 +683,7 @@ export async function listAllConnectors() {
     facebook = facebook.map((row) => {
       const r = row as UnifiedConnectorRow & { user_id?: string; daily_cap_setting?: number | null; age_days?: number | null };
       const cap = effectiveDailyCapFor(
-        { id: String(r.user_id), daily_cap: r.daily_cap_setting ?? null, skip_warmup: r.skip_warmup, paused_until: r.paused_until, pause_reason: r.pause_reason },
+        { id: String(r.user_id), daily_cap: r.daily_cap_setting ?? null, skip_warmup: r.skip_warmup, paused_until: r.paused_until, pause_reason: r.pause_reason, post_settings: { as_page_id: r.as_page_id ?? null } },
         r.age_days == null ? null : Number(r.age_days),
       );
       return { ...row, daily_cap: cap };
@@ -1060,13 +1060,13 @@ export async function facebookQuotaSummary(): Promise<FacebookQuotaSummary | nul
     // เพดานคิดด้วยนิยามเดียวกับ worker (วอร์ม · กลับมาทีละน้อยหลังโดนจำกัด · สุ่มรายวัน) ไม่ใช่ค่าตั้งดิบ
     const raw = await q<{
       id: string; label: string; daily_cap: number | null; skip_warmup: boolean; paused_until: string | null; pause_reason: string | null;
-      age_days: number | null; paused: boolean; used_today: number; warmup_days: number;
+      age_days: number | null; paused: boolean; used_today: number; warmup_days: number; post_settings: unknown;
     }>(
       `SELECT
          u.id AS id,
          COALESCE(NULLIF(TRIM(u.name), ''), u.email, u.id) AS label,
          u.daily_cap, COALESCE((to_jsonb(u)->>'skip_warmup')::boolean, false) AS skip_warmup,
-         u.paused_until, u.pause_reason,
+         u.paused_until, u.pause_reason, u.post_settings,
          (SELECT EXTRACT(EPOCH FROM (now() - MIN(first_at))) / 86400.0 FROM (
             SELECT MIN(created_at) AS first_at FROM ${AP}.post_logs WHERE user_id = u.id
             UNION ALL

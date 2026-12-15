@@ -17,7 +17,7 @@ const postBoost = require('./post-boost');
 const { linkMatchHint } = require('./jarvis-post-image');
 /** โพสต์เก่าที่พ่วงไปเช็กแท็บ "เนื้อหาของคุณ" ต่อบัญชีต่อรอบเก็บคอมเมนต์ (0 = ปิด) */
 const STATUS_CHECK_PER_USER = Math.max(0, Math.min(20, Number(process.env.STATUS_CHECK_PER_USER ?? 5)));
-const { dailyCapCeiling, effectiveDailyCapFor, dailyStartOffsetMin, bangkokDay, needsWarmup, warmupStartOffsetMin, NURTURE_REASON_PREFIX } = require('./post-pacing');
+const { dailyCapCeiling, effectiveDailyCapFor, personalDailyCapFor, asPageIdOf, dailyStartOffsetMin, bangkokDay, needsWarmup, warmupStartOffsetMin, NURTURE_REASON_PREFIX } = require('./post-pacing');
 /** เพดานระบบ 8 กลุ่ม/บัญชี/วัน ใน SQL (ตัวเลข ไม่ใช่ข้อความจากผู้ใช้) — ตัวเลือกบัญชีสำรองต้องเห็นเพดานเดียวกับตอนโพสต์ */
 const DAILY_CAP_MAX_SQL = Number(dailyCapCeiling());
 
@@ -1224,6 +1224,11 @@ async function createPostLog(data) {
       data.customer_phone || null,
     ]
   );
+  // โพสต์ในนามเพจ (เจ้าของ 15 ธ.ค. 2569) — แยกนับเพดานส่วนตัวกับเพจ (buildDailyPostPlan)
+  if (data.as_page_id && /^\d{5,25}$/.test(String(data.as_page_id))) {
+    await ensurePostLogsPageColumn();
+    await query(`UPDATE post_logs SET as_page_id = $2 WHERE id = $1`, [id, String(data.as_page_id)]);
+  }
   // โพสต์รูปอย่างเดียว: แคปชันรอคอมเมนต์ใต้โพสต์ (server/caption-comment.js · คอลัมน์สร้างก่อนเปิดใช้)
   if (data.caption_comment && String(data.caption_comment).trim()) {
     await query(`UPDATE post_logs SET caption_comment = $2 WHERE id = $1`, [id, String(data.caption_comment)]);
@@ -2758,6 +2763,23 @@ async function resumeUser(userId, actor = null) {
 }
 
 /** จำนวนที่บัญชีนี้โพสต์ไปแล้ว "วันนี้" (เวลาไทย) */
+/** post_logs.as_page_id = เลขเพจที่โพสต์แถวนี้ในนาม · null = ในนามบัญชีตัวเอง */
+async function ensurePostLogsPageColumn() {
+  await query(`ALTER TABLE post_logs ADD COLUMN IF NOT EXISTS as_page_id VARCHAR(30)`);
+}
+
+/** โพสต์วันนี้ในนามบัญชีตัวเอง (ไม่นับที่ลงในนามเพจ) */
+async function countPersonalPostsTodayByUser(userId) {
+  await ensurePostLogsPageColumn();
+  const { rows } = await query(
+    `SELECT COUNT(*)::int AS c FROM post_logs
+     WHERE user_id = $1 AND as_page_id IS NULL
+       AND (created_at AT TIME ZONE 'Asia/Bangkok')::date = (NOW() AT TIME ZONE 'Asia/Bangkok')::date`,
+    [String(userId)]
+  );
+  return Number(rows[0]?.c) || 0;
+}
+
 async function countPostsTodayByUser(userId) {
   const { rows } = await query(
     `SELECT COUNT(*)::int AS c FROM post_logs
@@ -2916,6 +2938,7 @@ async function buildDailyPostPlan(userId, opts = {}) {
 
   const ageDays = await getAccountAgeDays(userId);
   const capEffective = await getEffectiveDailyCap(user, ageDays);
+  const asPageId = asPageIdOf(user);
   const postedToday = await countPostsTodayByUser(userId);
   const overCap = postedToday >= capEffective;
   // ignoreCap (manual + ยืนยัน): เกิน cap ก็โพสต์ได้อีก 1 ชุด (สูงสุด = cap) แค่ติดธงเตือน ไม่ข้ามบัญชี
@@ -3072,6 +3095,10 @@ async function buildDailyPostPlan(userId, opts = {}) {
     skip_warmup: user.skip_warmup === true,
     cap: capEffective,
     posted_today: postedToday,
+    /** บัญชีที่มีเพจ: ลงในนามตัวเองจนครบ cap_personal แล้วสลับเป็นเพจ (cap = ส่วนตัว + เพจ) · ไม่มีเพจ = null */
+    as_page_id: asPageId,
+    cap_personal: asPageId ? personalDailyCapFor(user, ageDays) : null,
+    posted_today_personal: asPageId ? await countPersonalPostsTodayByUser(userId) : null,
     over_cap_override: !!(opts.ignoreCap && overCap), // โพสต์ทั้งที่เกิน cap เพราะผู้ใช้ยืนยัน
     budget,
     candidates: candidates.length,

@@ -172,7 +172,7 @@ export type JarvisOptions = {
 
 /** เพดานโพสต์วันนี้ของบัญชี — นิยามเดียวกับ worker และหน้าโควต้า (autopost/server/post-pacing.js) */
 export function effectiveDailyCap(
-  user: { id: string; daily_cap: number | null; skip_warmup?: boolean | null; paused_until?: string | null; pause_reason?: string | null },
+  user: { id: string; daily_cap: number | null; skip_warmup?: boolean | null; paused_until?: string | null; pause_reason?: string | null; post_settings?: unknown },
   ageDays: number | null,
   env = process.env,
 ): number {
@@ -259,7 +259,7 @@ export async function getJarvisOptions(opts: { requestNo?: string | null } = {})
   const [accountRows, groupRows, postQueueRows, autopostWorkers, scraperWorkers, scrapeQueueRows, connectorRows, outcomeRows, recentRows] = await Promise.all([
     q<{
       id: string; env_key: string | null; email: string | null; skip_warmup: boolean; name: string; worker: string | null; worker_online: boolean; daily_cap: number | null;
-      paused_until: string | null; pause_reason: string | null; group_ids: string[];
+      paused_until: string | null; pause_reason: string | null; group_ids: string[]; post_settings: unknown;
       needs_verification_since: string | null; needs_verification_note: string | null;
       posted_today: number; age_days: number | null; fb_limits: number; running: number; queued: number; warming_since: string | null; pending_groups: number; department: string | null;
     }>(
@@ -270,7 +270,7 @@ export async function getJarvisOptions(opts: { requestNo?: string | null } = {})
               COALESCE(NULLIF(TRIM(u.name), ''), u.env_key, u.id) AS name,
               u.preferred_worker AS worker,
               EXISTS (SELECT 1 FROM ${AP}.workers w WHERE w.name = u.preferred_worker AND w.last_seen > now() - ${ONLINE}) AS worker_online,
-              u.daily_cap, u.paused_until, u.pause_reason,
+              u.daily_cap, u.paused_until, u.pause_reason, u.post_settings,
               COALESCE(u.group_ids::jsonb, '[]'::jsonb) AS group_ids,
               -- โพสต์สำเร็จวันนี้: post_logs กับ run_logs success อันไหนมากกว่า (บางช่วง post_logs บันทึกไม่ครบ)
               GREATEST(

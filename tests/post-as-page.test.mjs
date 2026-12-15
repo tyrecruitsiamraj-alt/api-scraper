@@ -16,13 +16,24 @@ test('ช่องโพสต์ในนามเพจ อ่านเลข�
 
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 
-test('บอทสลับเป็นเพจหลังล็อกอินทุกงานที่ทำในกลุ่ม · สลับไม่ติดไม่โพสต์ในนามตัวเอง', () => {
+test('ลงในนามตัวเองก่อนจนครบเพดาน แล้วสลับเป็นเพจ · สลับไม่ติดหยุด ไม่ลงในนามตัวเองเกิน', () => {
   const post = read('../autopost/tests/postAll.spec.ts');
-  assert.match(post, /actingPage = await switchToPage\(activePage, asPageId, userLabel\)/);
-  assert.match(post, /currentUserId = null;\n\s*continue;/, 'สลับไม่ติด = ข้ามบัญชีนี้');
-  assert.match(post, /postAsPageName: actingPage\?\.name/);
-  assert.match(read('../autopost/tests/facebookGroupCheck.spec.ts'), /switchToPage\(activePage, asPageId, label\)/);
-  assert.equal((read('../autopost/tests/collectComments.spec.ts').match(/switchToPage\(/g) || []).length, 3, 'ทุกครั้งที่ล็อกอินใหม่');
+  assert.match(post, /pageIdForRun && personalLeft <= 0 && !actingPage/);
+  assert.match(post, /actingPage = await switchToPage\(activePage, pageIdForRun, userLabel\)/);
+  assert.match(post, /กลุ่มที่ไม่ได้ลง`;[\s\S]{0,250}break;/, 'สลับไม่ติด = หยุดส่วนที่เหลือ');
+  assert.match(post, /if \(posted && !actingPage\) personalLeft -= 1;/);
+  assert.match(post, /posterName: actingPage\?\.name \|\|/, 'หาลิงก์โพสต์ของเพจด้วยชื่อเพจ');
+  assert.match(post, /postAsPageId: actingPage\?\.id/);
+  // งานอื่นทำในนามตัวเอง: ล็อกอินทุกครั้งเริ่มในนามตัวเอง
+  assert.match(read('../autopost/src/helpers/facebookLogin.ts'), /await actAsPersonal\(workingPage/);
+  assert.doesNotMatch(read('../autopost/tests/facebookGroupCheck.spec.ts'), /switchToPage/);
+  assert.doesNotMatch(read('../autopost/tests/collectComments.spec.ts'), /switchToPage/);
+});
+
+test('โพสต์ในนามเพจจดเลขเพจลง post_logs ทั้งทางฐานตรงและทาง API', () => {
+  assert.match(read('../autopost/server/db.js'), /UPDATE post_logs SET as_page_id = \$2 WHERE id = \$1/);
+  assert.match(read('../autopost/server/index.js'), /as_page_id: body\.as_page_id/);
+  assert.equal((read('../autopost/src/helpers/saveToSheet.ts').match(/as_page_id: postLogOpts\.asPageId/g) || []).length, 2);
 });
 
 test('หน้าสร้างโพสต์ไม่ขึ้นชื่อเพจ = ไม่กดโพสต์', () => {
@@ -36,4 +47,17 @@ test('บันทึกเลขเพจไม่ทับค่าอื่�
   const repo = read('../web/lib/repo.ts');
   assert.match(repo, /COALESCE\(post_settings, '\{\}'::jsonb\) \|\| jsonb_build_object\('as_page_id', \$2::text\)/);
   assert.match(repo, /COALESCE\(post_settings, '\{\}'::jsonb\) - 'as_page_id'/);
+});
+
+test('เพดานรวมของบัญชีที่มีเพจ = เพดานบัญชี × 2 · ไม่มีเพจเท่าเดิม', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const { effectiveDailyCapFor, personalDailyCapFor, asPageIdOf } = require('../autopost/server/post-pacing.js');
+  const env = { POST_SAFETY_RAMP: '0' };
+  const base = { id: 'fb_0000000000000000aaaaaaaa', daily_cap: 4, skip_warmup: true, paused_until: null, pause_reason: null };
+  assert.equal(effectiveDailyCapFor({ ...base, post_settings: {} }, 30, { env }), 4);
+  assert.equal(effectiveDailyCapFor({ ...base, post_settings: { as_page_id: '61500000000001' } }, 30, { env }), 8);
+  assert.equal(personalDailyCapFor({ ...base, post_settings: { as_page_id: '61500000000001' } }, 30, { env }), 4);
+  assert.equal(asPageIdOf({ post_settings: '{"as_page_id":"61500000000001"}' }), '61500000000001');
+  assert.equal(asPageIdOf({ post_settings: { as_page_id: 'abc' } }), null);
 });

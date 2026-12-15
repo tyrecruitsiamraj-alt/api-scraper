@@ -145,12 +145,34 @@ function warmupSessionPlan(env = process.env, rand = Math.random) {
  * @param {{ id: string, daily_cap?: number|null, skip_warmup?: boolean|null, paused_until?: string|null, pause_reason?: string|null }} user
  * @param {number|null} ageDays อายุบัญชีเป็นวันนับจากโพสต์แรก (null = ไม่เคยโพสต์)
  */
-function effectiveDailyCapFor(user, ageDays, { env = process.env, now = Date.now() } = {}) {
+function personalDailyCapFor(user, ageDays, { env = process.env, now = Date.now() } = {}) {
   let cap = baseDailyCapFor(user?.daily_cap, env);
   if (!safetyRampOn(env)) return cap;
   if (user?.skip_warmup !== true) cap = warmupCapFor(cap, ageDays, env);
   cap = recoveryCapAfterLimit(cap, { pauseReason: user?.pause_reason, pausedUntil: user?.paused_until }, now);
   return dailyCapForDay(cap, String(user?.id ?? ''), bangkokDay(now), env);
+}
+
+/**
+ * เลขเพจที่บัญชีนี้โพสต์แทนได้ (post_settings.as_page_id) · ไม่มี = null
+ * ต้องตรงกับ autopost/src/helpers/pageIdentity.ts asPageIdFromSettings
+ */
+function asPageIdOf(user) {
+  let ps = user?.post_settings;
+  if (typeof ps === 'string') {
+    try { ps = JSON.parse(ps); } catch { ps = null; }
+  }
+  const id = String(ps?.as_page_id ?? '').trim();
+  return /^\d{5,25}$/.test(id) ? id : null;
+}
+
+/**
+ * เพดานรวมต่อวัน — เจ้าของ 15 ธ.ค. 2569: บัญชีที่มีเพจ ลงในนามตัวเองก่อนจนครบเพดาน แล้วสลับไปลงในนามเพจอีกเท่ากัน
+ * (เพดานเพจ = เพดานบัญชี · เพจโดนจำกัดแยกจากบัญชีส่วนตัว) → เพดานรวม = 2 เท่า · ไม่มีเพจ = เพดานบัญชีเหมือนเดิม
+ */
+function effectiveDailyCapFor(user, ageDays, opts = {}) {
+  const personal = personalDailyCapFor(user, ageDays, opts);
+  return asPageIdOf(user) ? personal * 2 : personal;
 }
 
 /**
@@ -201,7 +223,7 @@ function isNurtureReason(reason) {
 
 module.exports = {
   NURTURE_REASON_PREFIX, nurtureDays, nurtureReason, isNurtureReason,
-  dailyCapCeiling, safetyRampOn, baseDailyCapFor, isNewAccount, warmupCapFor, recoveryCapAfterLimit, dailyCapForDay, dailyStartOffsetMin, bangkokDay, effectiveDailyCapFor,
+  dailyCapCeiling, safetyRampOn, baseDailyCapFor, isNewAccount, warmupCapFor, recoveryCapAfterLimit, dailyCapForDay, dailyStartOffsetMin, bangkokDay, effectiveDailyCapFor, personalDailyCapFor, asPageIdOf,
   needsWarmup, warmupStartOffsetMin, warmupSessionPlan,
   postGapRangeSec, postGapRangeSecFor, clampGapSec,
 };

@@ -2,8 +2,10 @@ import type { Locator, Page } from '@playwright/test';
 
 /**
  * โพสต์ในนามเพจ (เจ้าของสั่ง 15 ธ.ค. 2569: เพจ "หาพนักงานขับรถ" ลงโพสต์ทุกวันผ่าน Autopost แทนงานตั้งเวลาของ Claude)
- * บัญชีที่เป็นแอดมินเพจตั้ง post_settings.as_page_id = เลขเพจ → หลังล็อกอินบอทสลับเป็นเพจก่อนทำงานทุกอย่าง
- * สลับไม่ติด = หยุดบัญชีนี้ทั้งรอบ ไม่โพสต์ในนามตัวเองแทน
+ * บัญชีที่เป็นแอดมินเพจตั้ง post_settings.as_page_id = เลขเพจ
+ * เจ้าของ 15 ธ.ค. 2569 (รอบสอง): ลงในนามตัวเองก่อนจนครบเพดาน แล้วสลับเป็นเพจลงต่ออีกเท่ากัน (postAll.spec.ts)
+ * ล็อกอินทุกครั้งเริ่มในนามตัวเอง (facebookLogin → actAsPersonal) · งานอื่น (เลี้ยง เช็กกลุ่ม เก็บคอมเมนต์) ทำในนามตัวเอง
+ * สลับไม่ติด = หยุดส่วนที่เหลือของรอบ ไม่โพสต์ในนามตัวเองเกินเพดาน
  */
 
 /** เลขเพจจาก post_settings — ต้องเป็นตัวเลขล้วน (คุกกี้ i_user ของ Facebook เก็บเลขนี้) */
@@ -54,6 +56,21 @@ export async function switchToPage(page: Page, pageId: string, userLabel: string
   if (!name) throw new Error(`สลับเป็นเพจ ${pageId} แล้วแต่อ่านชื่อเพจไม่ได้ — หยุดก่อน ไม่โพสต์โดยไม่รู้ชื่อผู้โพสต์`);
   console.log(`✅ [${userLabel}] ทำงานในนามเพจ "${name}"`);
   return { id: pageId, name };
+}
+
+/**
+ * กลับมาใช้บัญชีตัวเอง — Facebook จำว่ากำลังใช้งานในนามเพจด้วยคุกกี้ i_user และโปรไฟล์ browser ของบอทเก็บไว้ข้ามรอบ
+ * ไม่มีคุกกี้ = ใช้บัญชีตัวเองอยู่แล้ว · ลบแล้ว Facebook ยังตั้งกลับมา = throw (ไม่ทำงานต่อโดยไม่รู้ว่าเป็นใคร)
+ */
+export async function actAsPersonal(page: Page, userLabel: string): Promise<void> {
+  if (!(await actingAsId(page))) return;
+  console.log(`🔀 [${userLabel}] กลับมาใช้บัญชีตัวเอง (ก่อนหน้านี้ทำงานในนามเพจ)`);
+  await page.context().clearCookies({ name: 'i_user' });
+  await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 90_000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  if (await actingAsId(page)) {
+    throw new Error('กลับมาใช้บัญชีตัวเองไม่ได้ — Facebook ยังทำงานในนามเพจอยู่ หยุดก่อน');
+  }
 }
 
 /** หน้าสร้างโพสต์ขึ้นชื่อเพจเป็นผู้โพสต์หรือไม่ (ดูก่อนพิมพ์ — ช่องพิมพ์ยังว่าง ชื่อที่เจอจึงเป็นชื่อผู้โพสต์) */

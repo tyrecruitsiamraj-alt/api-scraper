@@ -731,6 +731,7 @@ app.post('/api/post-logs', async (req, res) => {
       post_status: body.post_status,
       comment_count: body.comment_count ?? 0,
       customer_phone: body.customer_phone,
+      as_page_id: body.as_page_id,
     };
     if (!data.run_id || !data.poster_name || !data.job_title) {
       return res.status(400).json({ error: 'run_id, poster_name, job_title จำเป็น' });

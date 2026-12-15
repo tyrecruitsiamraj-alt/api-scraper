@@ -4,7 +4,6 @@ import { facebookLogin, loadDynamicConfig, runLog, humanPause, isAccountLimitedM
 import { randomInt } from '../src/helpers/humanBehavior';
 import { ensureGroupMembership, readGroupPageHint, type MembershipState } from '../src/helpers/groupMembership';
 import { PLACEHOLDER_GROUP_NAME, readGroupName, rememberGroupName } from '../src/helpers/groupName';
-import { asPageIdFromSettings, switchToPage } from '../src/helpers/pageIdentity';
 
 /**
  * เช็กกลุ่มของบัญชี (เจ้าของ 19 พ.ย. 2569: "บัญชี ก เข้าร่วมแล้วกี่กลุ่ม กลุ่มไหนยังไม่เข้า") — ไม่โพสต์
@@ -86,9 +85,6 @@ test('เช็กกลุ่มของบัญชี: อ่านกลุ
     sessionKey: String(user.env_key || user.id || user.email || 'default'),
     checkpointWaitMinutes: 2,
   });
-  // บัญชีที่โพสต์ในนามเพจ: กลุ่มที่นับคือกลุ่มที่เพจเป็นสมาชิก (pageIdentity.ts)
-  const asPageId = asPageIdFromSettings((user as { post_settings?: unknown }).post_settings);
-  if (asPageId) await switchToPage(activePage, asPageId, label);
   await activePage.goto(JOINED_LIST_URL, { waitUntil: 'domcontentloaded', timeout: 90_000 });
   let path = activePage.url();
   try {

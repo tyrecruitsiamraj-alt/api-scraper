@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { humanClick, humanPause, humanType } from './humanBehavior';
+import { actAsPersonal } from './pageIdentity';
 
 const FB_STATE_LOCK_WAIT_MS = Math.min(600_000, Math.max(60_000, Number(process.env.FB_STATE_LOCK_WAIT_MS) || 180_000));
 const FB_STATE_LOCK_POLL_MS = 500;
@@ -242,6 +243,8 @@ export async function facebookLogin(
     console.log(`✅${label} พร้อมโพสต์ต่อ`);
   }
 
+  // ทุกงานเริ่มในนามบัญชีตัวเอง — รอบก่อนอาจสลับเป็นเพจค้างไว้ในโปรไฟล์ browser (pageIdentity.ts)
+  await actAsPersonal(workingPage, options?.userLabel || 'facebook');
   await fs.promises.mkdir(authDir, { recursive: true }).catch(() => {});
   await workingPage.context().storageState({ path: statePath }).catch(() => {});
 

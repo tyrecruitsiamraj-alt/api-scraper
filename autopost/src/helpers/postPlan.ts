@@ -34,6 +34,10 @@ export interface DailyPostPlan {
   /** บัญชีที่ติ๊กว่าใช้งานมานานแล้ว — ไม่วอร์ม */
   skip_warmup?: boolean;
   posted_today?: number;
+  /** บัญชีที่มีเพจ: เลขเพจ · ลงในนามตัวเองจนครบ cap_personal แล้วสลับเป็นเพจ (เจ้าของ 15 ธ.ค. 2569) */
+  as_page_id?: string | null;
+  cap_personal?: number | null;
+  posted_today_personal?: number | null;
   candidates?: number;
   cooldown_skipped?: number;
   reserved_by_others?: number;
