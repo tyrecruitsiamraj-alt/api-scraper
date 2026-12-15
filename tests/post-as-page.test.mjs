@@ -41,6 +41,10 @@ test('หน้าสร้างโพสต์ไม่ขึ้นชื่�
   assert.match(src, /options\.postAsPageName && !\(await composerPostsAs\(composerDialog, options\.postAsPageName\)\)/);
   const id = read('../autopost/src/helpers/pageIdentity.ts');
   assert.match(id, /c\.name === 'i_user'/, 'ยืนยันด้วยคุกกี้ที่ Facebook ใช้บอกว่าใช้งานในนามใคร');
+  // รอบจริงแรก (15 ธ.ค. 2569): อ่านคุกกี้แค่ www ทั้งที่ Facebook ไทยพาไป web.facebook.com · กดปุ่ม "สลับ" แถบซ้ายแทน "สลับเลย"
+  assert.match(id, /page\.context\(\)\.cookies\(\)\.catch/, 'อ่านคุกกี้ทุกโดเมน');
+  assert.match(id, /สลับเลย\|Switch now/);
+  assert.match(id, /จัดการเพจ\|จัดการ\|Manage Page/, 'ชื่อเพจไม่ใช่หัวข้อแถบซ้าย');
 });
 
 test('บันทึกเลขเพจไม่ทับค่าอื่นใน post_settings', () => {
