@@ -8,8 +8,18 @@
  * เจ้าของ 8 ธ.ค. 2569: LAM6911003/004 สั่งใหม่ 6 รอบ ขึ้น "ได้ครบ 20/20" แต่ไม่มีชื่อเลย (นับคน 20 คนของ 30 พ.ย. ซ้ำ)
  * นิยามเดียวกับ countTaskCandidates(taskId, since) ฝั่งเครื่องค้น และกับรายชื่อตามรอบที่ Jarvis แสดง
  */
+/**
+ * เป้าของรอบ = จำนวนที่คนสั่งใส่ในใบรอบนั้น (scrape_target ก่อน ไม่มีใช้ qty) · ไม่มีทั้งคู่ = เป้าของงานค้นหา
+ * เจ้าของ 15 ธ.ค. 2569: งานค้นหามีงานเดียวต่อเลขใบขอ เป้าของงานเป็นของรอบล่าสุด ตัวเทียบผลเอาเลขนั้นไปให้คะแนนทุกรอบ
+ * LAO6909016 สั่ง 13 ได้ 13 (14 ธ.ค.) ถูกเขียนทับเป็น "เจอบางส่วน 13/15" หลังวันรุ่งขึ้นสั่งใหม่ 15
+ * นิยามเดียวกับ snapshotTarget() ใน web/lib/repo.ts
+ */
+export const ROUND_TARGET_SQL = (snap) => `COALESCE(
+           CASE WHEN (${snap}->>'scrape_target') ~ '^[0-9]+$' AND (${snap}->>'scrape_target')::int > 0 THEN (${snap}->>'scrape_target')::int END,
+           CASE WHEN (${snap}->>'qty') ~ '^[0-9]+$' AND (${snap}->>'qty')::int > 0 THEN (${snap}->>'qty')::int END)`;
+
 export const FINISHED_JARVIS_SCRAPES_SQL = `SELECT t.source_request_no AS request_no,
-         COALESCE(NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
+         COALESCE(${ROUND_TARGET_SQL("to_jsonb(r)->'job_snapshot'")}, NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= r.created_at)::int AS qualified,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= r.created_at)::int AS waiting
     FROM scrape_tasks t
@@ -180,11 +190,12 @@ const AUTO_REJECT_PREFIX = 'ตีกลับ:';
 const IN_ROUND = (col) => `${col} >= l.created_at AND (l.next_at IS NULL OR ${col} < l.next_at)`;
 export const CLOSED_JARVIS_RESULTS_SQL = `WITH rounds AS (
     SELECT r.id, r.request_no, r.status, r.notes, r.created_at,
+           ${ROUND_TARGET_SQL("to_jsonb(r)->'job_snapshot'")} AS round_target,
            lead(r.created_at) OVER (PARTITION BY r.request_no ORDER BY r.created_at) AS next_at
       FROM "jarvis_rm".job_posting_requests r
      WHERE to_jsonb(r)->>'request_type' = 'scraping' AND r.status <> 'cancelled')
   SELECT l.id::text AS req_id, l.request_no, l.status, l.notes,
-         COALESCE(NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
+         COALESCE(l.round_target, NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND ${IN_ROUND('c.first_matched_at')})::int AS qualified,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND ${IN_ROUND('c.first_matched_at')})::int AS waiting,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND ${IN_ROUND('c.first_matched_at')})::int AS qualified_since,
@@ -198,7 +209,7 @@ export const CLOSED_JARVIS_RESULTS_SQL = `WITH rounds AS (
      AND (l.notes LIKE 'ได้ครบ:%' OR l.notes LIKE 'เจอบางส่วน:%' OR (l.status = 'rejected' AND l.notes LIKE '${AUTO_REJECT_PREFIX}%'))
      AND (l.next_at IS NOT NULL OR (t.status NOT IN ('running', 'queued')
      AND NOT EXISTS (SELECT 1 FROM work_queue w WHERE w.ref_id = t.id::text AND w.type = 'scrape' AND w.status IN ('queued', 'running'))))
-   GROUP BY l.id, l.request_no, l.status, l.notes, l.created_at, l.next_at, t.id`;
+   GROUP BY l.id, l.request_no, l.status, l.notes, l.created_at, l.next_at, l.round_target, t.id`;
 
 /** $1 = Jarvis row id · $2 status · $3 notes · $4 notes เดิม (เขียนเฉพาะเมื่อไม่มีใครแก้ระหว่างอ่านกับเขียน) */
 export const REFRESH_JARVIS_RESULT_SQL = `UPDATE "jarvis_rm".job_posting_requests

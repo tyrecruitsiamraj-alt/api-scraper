@@ -2400,8 +2400,9 @@ export async function createScrapeTaskFromSoRecruit(
   }
   assertAgeRange(criteria);
   const position = criteria.position || req[0].erp_title || '';
-  // ใบที่ไม่มีแถว ERP (กล่องลอยสั่งด้วยเลข BOX-<BU>-<ประเภท>) ใช้เป้าที่ Jarvis ใส่มา ไม่ตกไป 20 เสมอ
-  const target = Math.max(1, overrides?.target || req[0].erp_remaining || req[0].erp_qty || snapshotTarget(rawSnapshot) || 20);
+  // เป้า = จำนวนที่คนสั่งใส่ใน Jarvis ก่อน (ช่องตัวเลขค่าเริ่ม "เหลือหา" ของใบขอ คนแก้ได้) แล้วค่อย ERP · ไม่มีเลยใช้ 20
+  // เจ้าของ 15 ธ.ค. 2569: สั่งใหม่ต้องใช้จำนวนของรอบล่าสุด — เดิม ERP มาก่อน เลขที่คนพิมพ์ใน Jarvis ถูกข้าม
+  const target = Math.max(1, overrides?.target || snapshotTarget(rawSnapshot) || req[0].erp_remaining || req[0].erp_qty || 20);
 
   let taskId: string | undefined;
   if (existing[0]) {

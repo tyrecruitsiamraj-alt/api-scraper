@@ -179,9 +179,10 @@ test('รอเน็ตได้ไม่เกิน 3 วัน แล้ว�
 });
 
 // ใบจากกล่องลอยของ Jarvis (เลข BOX-<BU>-<ประเภท>) ไม่มีแถว ERP — เป้าต้องมาจากใบสั่ง ไม่ตกไป 20 เสมอ (9 ธ.ค. 2569)
-test('เป้างาน Scrap: ERP ก่อน แล้วค่อย scrape_target/qty ของใบสั่ง ก่อนตกไป 20', () => {
+// 15 ธ.ค. 2569: จำนวนที่คนพิมพ์ใน Jarvis มาก่อน ERP — สั่งใหม่ต้องใช้จำนวนของรอบล่าสุด
+test('เป้างาน Scrap: scrape_target/qty ของใบสั่งก่อน แล้วค่อย ERP ก่อนตกไป 20', () => {
   const repo = fs.readFileSync(new URL('../web/lib/repo.ts', import.meta.url), 'utf8');
-  assert.match(repo, /overrides\?\.target \|\| req\[0\]\.erp_remaining \|\| req\[0\]\.erp_qty \|\| snapshotTarget\(rawSnapshot\) \|\| 20/);
+  assert.match(repo, /overrides\?\.target \|\| snapshotTarget\(rawSnapshot\) \|\| req\[0\]\.erp_remaining \|\| req\[0\]\.erp_qty \|\| 20/);
   const src = repo.slice(repo.indexOf('export function snapshotTarget'), repo.indexOf('export async function createScrapeTaskFromSoRecruit'));
   const js = src.replace('export function snapshotTarget(snapshot: Record<string, unknown>): number | null', 'function snapshotTarget(snapshot)');
   const snapshotTarget = new Function(`${js}; return snapshotTarget;`)();

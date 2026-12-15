@@ -132,3 +132,15 @@ test('ใบที่ขึ้นได้ครบแต่รอบนั้�
   // สั่งใหม่แล้วได้คนใหม่ 3 คน → เจอบางส่วน 3/20 ไม่ใช่ 23/20
   assert.equal(refreshedJarvisResult({ status: 'completed', notes: 'ได้ครบ: ผ่านเกณฑ์ 20/20 คน', target: 20, qualified: 3, waiting: 0, searched_since: true }).notes, 'เจอบางส่วน: ผ่านเกณฑ์ 3/20 คน');
 });
+
+// เจ้าของ 15 ธ.ค. 2569: LAO6909016 สั่ง 13 ได้ 13 ถูกเขียนทับเป็น "เจอบางส่วน 13/15" หลังรอบถัดไปสั่ง 15
+// เป้าของแต่ละรอบต้องมาจากใบรอบนั้น ไม่ใช่เป้าล่าสุดของงานค้นหา
+test('ตัวเทียบผลใช้เป้าของใบรอบนั้น (scrape_target ก่อน qty) ก่อนเป้าของงานค้นหา', async () => {
+  const { CLOSED_JARVIS_RESULTS_SQL, FINISHED_JARVIS_SCRAPES_SQL, ROUND_TARGET_SQL } = await import('../src/core/jarvis-scrape-status.js');
+  const round = ROUND_TARGET_SQL("to_jsonb(r)->'job_snapshot'");
+  assert.ok(round.indexOf("'scrape_target'") < round.indexOf("'qty'"));
+  assert.ok(CLOSED_JARVIS_RESULTS_SQL.includes(`${round} AS round_target`));
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /COALESCE\(l\.round_target, NULLIF\(t\.target_count, 0\), t\.progress_target, 0\)::int AS target/);
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /GROUP BY [^`]*l\.round_target/);
+  assert.ok(FINISHED_JARVIS_SCRAPES_SQL.includes(`COALESCE(${round}, NULLIF(t.target_count, 0)`));
+});
