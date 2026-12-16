@@ -11,7 +11,10 @@ export const PROBE_MAX_TERMS = envInt('TERM_PROBE_MAX_TERMS', 8);
 export const PROBE_FRESH_DAYS = envInt('TERM_PROBE_FRESH_DAYS', 14);
 
 /**
- * เรียงคำค้นจากผลลองค้น: คำที่เจอ 0 คนตัดทิ้ง · คนเยอะก่อน · เท่ากันคงลำดับเดิม (ลำดับ AI = ตรงงานสุดก่อน)
+ * เรียงคำค้นจากผลลองค้น: คำที่เจอ 0 คนตัดทิ้ง · คำแรกของ AI (ตรงงานสุด) ค้นก่อนเสมอถ้าเจอคน
+ * ที่เหลือคนเยอะก่อน · เท่ากันคงลำดับเดิม
+ * เหตุที่ตรึงคำแรก: คำกว้างอย่าง "หัวหน้างาน" มีคนเยอะสุดเสมอ ถ้าเรียงด้วยจำนวนอย่างเดียว
+ * งานผู้จัดการฝ่ายปฏิบัติการจะไปค้นหัวหน้างานทั่วไปก่อน (16 ธ.ค. 2569)
  * คำที่ยังไม่รู้ผล (ลองค้นไม่สำเร็จ) ไว้ท้ายตามลำดับเดิม — ไม่ทิ้ง เพราะไม่ใช่หลักฐานว่าไม่มีคน
  * @param {string[]} terms
  * @param {Map<string, {count:number|null}>} counts
@@ -27,7 +30,7 @@ export function rankProbedTerms(terms, counts) {
     else if (c <= 0) dropped.push(term);
     else known.push({ term, c, index });
   });
-  known.sort((a, b) => b.c - a.c || a.index - b.index);
+  known.sort((a, b) => (a.index === 0 ? -1 : b.index === 0 ? 1 : b.c - a.c || a.index - b.index));
   return { ranked: [...known.map((k) => k.term), ...unknown], dropped };
 }
 

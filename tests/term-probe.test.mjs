@@ -23,7 +23,7 @@ test('เรียงคำค้นตามจำนวนคนที่ล�
     ['ผู้จัดการศูนย์', { count: null }],
   ]);
   const { ranked, dropped } = rankProbedTerms(terms, counts);
-  assert.deepEqual(ranked, ['ผู้จัดการโครงการ', 'ผู้จัดการฝ่ายปฏิบัติการ', 'หัวหน้าฝ่ายปฏิบัติการ', 'ผู้จัดการศูนย์']);
+  assert.deepEqual(ranked, ['ผู้จัดการฝ่ายปฏิบัติการ', 'ผู้จัดการโครงการ', 'หัวหน้าฝ่ายปฏิบัติการ', 'ผู้จัดการศูนย์']);
   assert.deepEqual(dropped, ['ผู้จัดการฝ่ายงาน']);
 });
 
@@ -37,4 +37,13 @@ test('ป้ายจำนวนบนจอ', () => {
   assert.equal(probeLabel({ count: 30, capped: true }), '30+ คน');
   assert.equal(probeLabel({ count: 4 }), '4 คน');
   assert.equal(probeLabel(null), 'ยังไม่รู้');
+});
+
+test('คำกว้างคนเยอะไม่แซงคำที่ตรงงานที่สุด · แต่ถ้าคำแรกไม่เจอใครก็ตัดทิ้ง', () => {
+  const terms = ['ผู้จัดการฝ่ายปฏิบัติการ', 'หัวหน้างาน', 'ผู้จัดการโครงการ'];
+  const a = rankProbedTerms(terms, new Map([['ผู้จัดการฝ่ายปฏิบัติการ', { count: 3 }], ['หัวหน้างาน', { count: 30 }], ['ผู้จัดการโครงการ', { count: 9 }]]));
+  assert.deepEqual(a.ranked, ['ผู้จัดการฝ่ายปฏิบัติการ', 'หัวหน้างาน', 'ผู้จัดการโครงการ']);
+  const b = rankProbedTerms(terms, new Map([['ผู้จัดการฝ่ายปฏิบัติการ', { count: 0 }], ['หัวหน้างาน', { count: 30 }], ['ผู้จัดการโครงการ', { count: 9 }]]));
+  assert.deepEqual(b.ranked, ['หัวหน้างาน', 'ผู้จัดการโครงการ']);
+  assert.deepEqual(b.dropped, ['ผู้จัดการฝ่ายปฏิบัติการ']);
 });
