@@ -81,6 +81,22 @@ const ABUSIVE_RE =
   /ควย|เหี้ย|เหี้ยม|สัส|สัด(?!ส่วน)|ไอ้สัตว์|อีสัตว์|อีดอก|ดอกทอง|เย็ด|หี(?!บ)|แตด|มึง|กู(?![่-๋])|ห่า(?!ง)|ระยำ|ชาติชั่ว|ส้นตีน|ตีน|แม่ง|ควาย|โง่|ไอ้เวร|อีเวร|เลว|โกง|หลอกลวง|หลอกเงิน|หลอกคน|มิจฉาชีพ|มิจฉา|ต้มตุ๋น|แก๊งคอล|\bscam\b|\bfuck|\bshit\b/iu;
 
 /**
+ * บรรทัดที่หน้า Facebook ใส่มากับคอมเมนต์แต่ไม่ใช่ข้อความของคนคอมเมนต์:
+ * จุดคั่น "·" และวันเวลาเต็ม "วันอังคารที่ 15 ธันวาคม 2026 เวลา 08:13 น." (เริ่มเห็น 8 ธ.ค. 2569 · 127 จาก 133 คอมเมนต์)
+ * ไม่ตัด = คอมเมนต์สติกเกอร์/รูปกลายเป็นมีข้อความ บอทตอบไปทั้งที่ไม่รู้ว่าเขาส่งอะไร
+ */
+const NOISE_LINE =
+  /^(·|•|วัน\S*ที่\s*\d{1,2}\s+\S+\s+\d{4}\s+เวลา\s+\d{1,2}[:.]\d{2}\s*น\.?|(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+\w+\s+\d{1,2},?\s+\d{4},?\s+at\s+\d{1,2}:\d{2}\s*(AM|PM)?)$/i;
+
+function cleanCommentText(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !NOISE_LINE.test(l))
+    .join('\n');
+}
+
+/**
  * @returns {'abusive'|'phone'|'interest'|'question'|'other'}
  */
 function classifyComment(text) {
@@ -149,13 +165,16 @@ async function saveComments(db, post, comments) {
   const requestNo = requestNoFromJobId(post.job_id);
   const templates = await loadReplyTemplates(db);
   for (const c of comments) {
-    const kind = classifyComment(c.text);
-    const reply = buildAutoReply({ kind, name: c.name, caption: post.caption, position: post.position, text: c.text }, templates);
+    const text = cleanCommentText(c.text);
+    const kind = classifyComment(text);
+    const reply = buildAutoReply({ kind, name: c.name, caption: post.caption, position: post.position, text }, templates);
     await db.query(
       `INSERT INTO comment_leads (id, comment_key, post_log_id, user_id, job_id, group_id, request_no, post_link,
           comment_url, commenter_name, commenter_profile_url, comment_text, phone, kind, needs_human, reply_text, reply_source)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        ON CONFLICT (comment_key) DO UPDATE SET last_seen_at = now(),
+         -- เก็บข้อความที่ตัดบรรทัดวันเวลาแล้วทับของเดิม (คอมเมนต์ที่เก็บก่อน 16 ธ.ค. 2569 มีวันเวลาติดมา)
+         comment_text = EXCLUDED.comment_text,
          -- คอมเมนต์เดิมที่ยังรอคนตอบ (ยังไม่มีคำตอบ ไม่มีใครกดไม่ต้องตอบ) ได้คำตอบลิงก์สมัครตามกติกาใหม่ (14 ธ.ค. 2569)
          reply_text = CASE WHEN ${FILL_PENDING} THEN EXCLUDED.reply_text ELSE comment_leads.reply_text END,
          reply_source = CASE WHEN ${FILL_PENDING} THEN EXCLUDED.reply_source ELSE comment_leads.reply_source END,
@@ -163,7 +182,7 @@ async function saveComments(db, post, comments) {
       [
         newId(), commentKey(c, post.post_link), post.post_log_id || null, post.user_id || null, post.job_id || null,
         post.group_id || null, requestNo, post.post_link, c.commentUrl || null, String(c.name || '').slice(0, 200),
-        c.profileUrl || null, String(c.text || '').slice(0, 2000), phonesIn(c.text)[0] || null, kind,
+        c.profileUrl || null, text.slice(0, 2000), phonesIn(text)[0] || null, kind,
         reply === null && kind !== 'abusive', reply, reply === null ? null : 'auto',
       ]
     );
@@ -191,6 +210,7 @@ async function markReplied(db, id, error) {
 
 module.exports = {
   ensureCommentLeadsTable,
+  cleanCommentText,
   classifyComment,
   contactFromCaption,
   buildAutoReply,

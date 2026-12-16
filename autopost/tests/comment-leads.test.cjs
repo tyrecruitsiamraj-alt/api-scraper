@@ -123,3 +123,45 @@ test('saveComments uses the wording the team saved, and an empty wording leaves 
   assert.equal(interestRow.reply_text, null);
   assert.equal(interestRow.needs_human, true);
 });
+
+// 16 ธ.ค. 2569: Facebook ใส่ "·" กับวันเวลาเต็มมากับทุกคอมเมนต์ · คอมเมนต์สติกเกอร์เลยมี "ข้อความ" แล้วบอทตอบไปทั้งที่ไม่รู้ว่าเขาส่งอะไร
+test('cleanCommentText ตัดจุดคั่นและวันเวลาเต็มที่ไม่ใช่ข้อความของคนคอมเมนต์', () => {
+  const { cleanCommentText } = require('../server/comment-leads');
+  assert.equal(cleanCommentText('·\nวันอังคารที่ 15 ธันวาคม 2026 เวลา 08:13 น.\nสนใจค่ะ'), 'สนใจค่ะ');
+  assert.equal(cleanCommentText('·\nวันพุธที่ 9 ธันวาคม 2026 เวลา 16:17 น.'), '');
+  assert.equal(cleanCommentText('·\nWednesday, December 9, 2026 at 4:17 PM\nInterested'), 'Interested');
+  assert.equal(cleanCommentText('ว่างวันพุธที่ 9 ครับ'), 'ว่างวันพุธที่ 9 ครับ', 'ข้อความจริงที่มีคำว่าวันต้องอยู่ครบ');
+  assert.equal(classifyComment(cleanCommentText('·\nวันพุธที่ 9 ธันวาคม 2026 เวลา 16:17 น.')), 'other');
+  assert.equal(
+    buildAutoReply({ kind: 'other', name: 'A B', caption, text: cleanCommentText('·\nวันพุธที่ 9 ธันวาคม 2026 เวลา 16:17 น.') }),
+    null,
+    'สติกเกอร์/รูป: ไม่ตอบเอง ให้คนดู',
+  );
+});
+
+test('คอมเมนต์แบบไม่ระบุตัวตน: ตอบโดยไม่ใส่ชื่อแทนของ Facebook', () => {
+  for (const name of ['ผู้มีส่วนร่วมที่ไม่ระบุตัวตน', 'สมาชิกที่ไม่ระบุตัวตน', 'Anonymous participant']) {
+    const reply = buildAutoReply({ kind: 'interest', name, caption, position: 'พนักงานขับรถ' });
+    assert.doesNotMatch(reply, /ไม่ระบุตัวตน|Anonymous|คุณ\s/i, name);
+    assert.match(reply, /^สวัสดีค่ะ/);
+  }
+  assert.match(buildAutoReply({ kind: 'interest', name: 'Somchai Jaidee', caption }), /คุณSomchai/);
+});
+
+test('saveComments เก็บข้อความที่ตัดวันเวลาแล้ว และคอมเมนต์สติกเกอร์ไม่ได้คำตอบอัตโนมัติ', async () => {
+  const calls = [];
+  const db = { query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; } };
+  await saveComments(db, { post_log_id: 'p1', post_link: 'https://facebook.com/groups/1/posts/2', caption }, [
+    { name: 'ผู้มีส่วนร่วมที่ไม่ระบุตัวตน', text: '·\nวันพุธที่ 9 ธันวาคม 2026 เวลา 16:17 น.', commentUrl: 'https://facebook.com/x?comment_id=111' },
+    { name: 'A B', text: '·\nวันอังคารที่ 15 ธันวาคม 2026 เวลา 08:13 น.\nสนใจค่ะ', commentUrl: 'https://facebook.com/x?comment_id=222' },
+  ]);
+  const inserts = calls.filter((c) => /INSERT INTO comment_leads/.test(c.sql));
+  assert.equal(inserts.length, 2);
+  assert.match(inserts[0].sql, /comment_text = EXCLUDED\.comment_text/);
+  const [sticker, interest] = inserts.map((c) => c.params);
+  assert.equal(sticker[11], '');
+  assert.equal(sticker[15], null, 'สติกเกอร์ไม่ตอบเอง');
+  assert.equal(sticker[14], true, 'รอคนดู');
+  assert.equal(interest[11], 'สนใจค่ะ');
+  assert.equal(interest[13], 'interest');
+});

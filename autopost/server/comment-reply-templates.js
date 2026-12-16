@@ -53,8 +53,13 @@ const REPLY_PLACEHOLDERS = [
 
 const MAX_REPLY_LENGTH = 1000;
 
+/** ชื่อที่ Facebook ใส่แทนคนคอมเมนต์แบบไม่ระบุตัวตน — ไม่ใช่ชื่อคน (15 ธ.ค. 2569 บอทตอบ "คุณผู้มีส่วนร่วมที่ไม่ระบุตัวตน") */
+const ANONYMOUS_NAME = /ไม่ระบุตัวตน|ไม่ระบุชื่อ|^anonymous\b/i;
+
 function firstName(name) {
-  return String(name || '').trim().split(/\s+/)[0] || '';
+  const n = String(name || '').trim();
+  if (!n || ANONYMOUS_NAME.test(n)) return '';
+  return n.split(/\s+/)[0] || '';
 }
 
 /**

@@ -377,6 +377,9 @@ export async function scrapeCommentsAndPhones(
           .replace(/^(Comment by|Comment from|Reply by|Reply from|ความคิดเห็นจาก|ความคิดเห็นโดย|ความคิดเห็นของ|การตอบกลับจาก|การตอบกลับโดย|ตอบกลับจาก|ตอบกลับโดย)\s*/i, '')
           .replace(/\s+(เมื่อ|เมื่อวาน|[0-9]+\s*(วินาที|นาที|ชั่วโมง|ชม\.|วัน|สัปดาห์|เดือน|ปี)|a\s+|an\s+|[0-9]+\s*(second|minute|hour|day|week|month|year)s?).*$/i, '')
           .trim();
+      // "·" และวันเวลาเต็ม "วันอังคารที่ 15 ธันวาคม 2026 เวลา 08:13 น." ไม่ใช่ข้อความคอมเมนต์ (เห็นตั้งแต่ 8 ธ.ค. 2569)
+      const DATE_LINE =
+        /^(·|•|วัน\S*ที่\s*\d{1,2}\s+\S+\s+\d{4}\s+เวลา\s+\d{1,2}[:.]\d{2}\s*น\.?|(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+\w+\s+\d{1,2},?\s+\d{4},?\s+at\s+\d{1,2}:\d{2}\s*(AM|PM)?)$/i;
       const ACTION_LINE = /^(ถูกใจ|ตอบกลับ|แชร์|แก้ไขแล้ว|Like|Reply|Share|Edited|ผู้เขียน|Author|Top fan|แฟนตัวยง|[0-9]+\s*(วินาที|นาที|ชม\.|ชั่วโมง|วัน|สัปดาห์|ส\.|ว\.|น\.)|[0-9]+\s*[smhdwy]|[0-9]+)$/i;
       // selector แบบ *= จับรายการแจ้งเตือนด้วย เช่น "ทำเครื่องหมายว่าอ่านแล้ว, X ตอบกลับความคิดเห็นของเขา..."
       // จึงรับเฉพาะ aria ที่ขึ้นต้นด้วยคำของคอมเมนต์ และไม่อยู่ในแผงแจ้งเตือน/เมนูด้านบน
@@ -395,7 +398,7 @@ export async function scrapeCommentsAndPhones(
             const lines = String(html.innerText || '').split('\n').map((x) => x.trim()).filter(Boolean);
             const name = nameFromAria(aria) || lines[0] || '';
             if (!name || excluded.has(name.toLowerCase())) return;
-            const textLines = lines.filter((line, i) => !(i === 0 && line === name) && !ACTION_LINE.test(line));
+            const textLines = lines.filter((line, i) => !(i === 0 && line === name) && !ACTION_LINE.test(line) && !DATE_LINE.test(line));
             const commentLink = html.querySelector('a[href*="comment_id="]') as HTMLAnchorElement | null;
             const profileLink = Array.from(html.querySelectorAll('a[href]')).find((a) => {
               const href = (a as HTMLAnchorElement).href;
