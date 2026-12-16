@@ -277,6 +277,41 @@ function extractIdsFromList(html) {
   return ids;
 }
 
+const RESUME_LINK = '[onclick*="/resume/"], a[href*="/resume/"]';
+
+/**
+ * อายุบนการ์ดในรายการผลค้น (ยังไม่เปิดโปรไฟล์ ไม่เสียโควต้า) → Map(id → อายุ)
+ * JobThai เลือกอายุได้แค่ช่วงสำเร็จรูป (บนสุด "มากกว่า 35") ตั้ง "ไม่เกิน 38" บนเว็บไม่ได้
+ * 16 ธ.ค. 2569: งาน Operation Manager เปิดดู 15 ใบ อายุเกิน 38 ไป 9 ใบ — การ์ดบอกอายุอยู่แล้ว ("43 ปี")
+ * ป้ายอายุอยู่ในตารางย่อยของแถวการ์ด → ไล่ขึ้นไปหาแถวแรกที่มีลิงก์เรซูเม่ · แถวที่มีหลายคนไม่เดา
+ */
+export function extractCardAges(html) {
+  const $ = cheerio.load(html);
+  const ages = new Map();
+  $('span').each((_, el) => {
+    const m = $(el).text().trim().match(/^(\d{2})\s*ปี$/u);
+    if (!m) return;
+    const card = $(el).parents('tr').filter((__, tr) => $(tr).find(RESUME_LINK).length > 0).first();
+    if (!card.length) return;
+    const ids = new Set();
+    card.find(RESUME_LINK).each((__, a) => {
+      const raw = `${$(a).attr('onclick') || ''} ${$(a).attr('href') || ''}`;
+      const id = raw.match(/\/resume\/\d+,(\d+)/)?.[1];
+      if (id) ids.add(id);
+    });
+    if (ids.size === 1) ages.set([...ids][0], Number(m[1]));
+  });
+  return ages;
+}
+
+/** อายุนอกช่วงที่ใบขอกำหนด · ไม่รู้อายุ = ไม่ตัด (ไปตัดหลังเปิดโปรไฟล์เหมือนเดิม) */
+export function ageOutOfRange(age, criteria = {}) {
+  if (!Number.isFinite(age)) return false;
+  const min = Number.parseInt(String(criteria.ageMin ?? ''), 10);
+  const max = Number.parseInt(String(criteria.ageMax ?? ''), 10);
+  return (Number.isFinite(min) && age < min) || (Number.isFinite(max) && age > max);
+}
+
 function nextPageUrl(html) {
   const $ = cheerio.load(html);
   const a = $('a[ga-name="resume_list_pagination"][ga-value="top_next"], a[ga-name="resume_list_pagination"][ga-value="bottom_next"]').first();
@@ -292,6 +327,7 @@ export async function searchResumeIds(session, criteria, runtime) {
   const seen = new Set();
   let pagesScanned = 0;
   const positions = splitPositions(criteria.position);
+  let skippedByAge = 0; // ข้ามจากรายการผลค้นเพราะอายุบนการ์ดนอกช่วง (ไม่ได้เปิด ไม่เสียโควต้า)
 
   for (const position of positions) {
     if (ids.length >= need) break;
@@ -311,7 +347,13 @@ export async function searchResumeIds(session, criteria, runtime) {
           console.warn('[jobthai] sort control unclear; accepted newest-first list dates');
         }
       }
+      const cardAges = extractCardAges(html);
       for (const id of extractIdsFromList(html)) {
+        if (ageOutOfRange(cardAges.get(id), criteria)) {
+          seen.add(id);
+          skippedByAge += 1;
+          continue;
+        }
         if (!seen.has(id)) {
           seen.add(id);
           ids.push(id);
@@ -327,7 +369,8 @@ export async function searchResumeIds(session, criteria, runtime) {
     if (ids.length < need && positions.length > 1) await sleep(requestGapMs(runtime));
   }
 
-  return { ids: ids.slice(0, need), totalAvailable: null, pagesScanned };
+  if (skippedByAge) console.log(`  [jobthai] ข้าม ${skippedByAge} คนที่อายุบนการ์ดนอกช่วง (ไม่เปิดโปรไฟล์)`);
+  return { ids: ids.slice(0, need), totalAvailable: null, pagesScanned, skippedByAge };
 }
 
 export function resumeDetailUrl(id) {
