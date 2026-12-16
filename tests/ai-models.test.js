@@ -210,6 +210,7 @@ test('chatJson ส่งหา DeepSeek: กุญแจในหัว · บ�
     assert.equal(body.max_tokens, 2048);
     assert.equal(body.temperature, 0.4);
     assert.equal('num_ctx' in body, false);
+    assert.equal('reasoning' in body, false); // DeepSeek ตรงไม่รู้จักช่องนี้
     assert.match(body.messages[0].content, /"title"/);
     assert.equal(body.messages[1].content, 'สวัสดี');
   });
@@ -250,6 +251,8 @@ test('กุญแจ OpenRouter: ลองกุญแจที่ /key แล�
   const chat = calls.find((c) => c.url === 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(chat.init.headers.Authorization, `Bearer ${ROUTER_KEY}`);
   assert.equal(JSON.parse(chat.init.body).model, 'deepseek/deepseek-chat');
+  // ผ่าน OpenRouter ปิดการคิดเสมอ — รุ่นที่คิดก่อนตอบใช้เพดานจนไม่เหลือคำตอบ (16 ธ.ค. 2569)
+  assert.deepEqual(JSON.parse(chat.init.body).reasoning, { enabled: false });
   assert.equal(calls.some((c) => c.url.startsWith('https://api.deepseek.com')), false);
 });
 

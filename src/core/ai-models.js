@@ -150,6 +150,10 @@ export async function chatJson({ model, system, user, schema, options = {}, time
         model: model.slice(DEEPSEEK_PREFIX.length),
         stream: false,
         response_format: { type: 'json_object' },
+        // รุ่นใหม่ที่คิดก่อนตอบ (deepseek-v4.1-flash-1214) นับ token ที่คิดรวมในเพดาน บางรอบคิดจนหมดไม่เหลือคำตอบ
+        // (16 ธ.ค. 2569: แปลงเนื้องานล้ม 2 ใน 6 รอบ ตอบว่างพร้อม done_reason=length) — ปิดการคิดเหมือน think:false ฝั่งเครื่องบริษัท
+        // รุ่นที่ตั้งใจคิด (r1/reasoner) ไม่ปิด · ส่งเฉพาะ OpenRouter เพราะ DeepSeek ตรงไม่รู้จักช่องนี้
+        ...(isOpenRouterKey(key) && !/reason|[-/]r1\b/i.test(model) ? { reasoning: { enabled: false } } : {}),
         ...(options.temperature != null ? { temperature: options.temperature } : {}),
         ...(options.num_predict ? { max_tokens: options.num_predict } : {}),
         messages: [
