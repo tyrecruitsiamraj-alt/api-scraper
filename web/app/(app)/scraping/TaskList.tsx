@@ -128,6 +128,7 @@ export function AdjacentPlanPanel({ task }: { task: TaskRow }) {
   const green = plan.expanded_green ?? [];
   const yellow = plan.suggested?.yellow ?? [];
   const red = plan.suggested?.red ?? [];
+  const probe = plan.probe ?? [];
   return (
     <div className="flex flex-col gap-2.5 rounded-lg bg-muted/50 p-3 text-sm leading-relaxed">
       <p className="font-medium">
@@ -136,6 +137,16 @@ export function AdjacentPlanPanel({ task }: { task: TaskRow }) {
           <span className="ml-1 font-normal text-muted-foreground">· เติมได้ {plan.filled}/{plan.target}</span>
         ) : null}
       </p>
+      {probe.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-muted-foreground">คำค้นที่ลองค้นแล้ว</span>
+          {probe.map((p) => (
+            <Badge key={p.term} variant={p.count === 0 ? 'outline' : 'secondary'}>
+              {p.term} · {p.count == null ? 'ค้นไม่สำเร็จ' : p.count === 0 ? 'ไม่เจอ ไม่ใช้' : `${p.count}${p.capped ? '+' : ''} คน`}
+            </Badge>
+          ))}
+        </div>
+      )}
       {green.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-muted-foreground">ขยายไปแล้ว (ใกล้มาก)</span>

@@ -107,6 +107,11 @@ export async function browserSearchResumeIds(session, criteria, runtime = {}) {
   if (entry.profile === 'current' || await isTalentNormalUi(page)) {
     const layers = talentNormalRelaxationLayers(criteria);
     let normal = await runNormalSearch(page, layers[0]?.criteria || criteria, { need });
+    // ลองค้นคำค้น (นับจำนวนก่อนค้นจริง): ใช้ผล Normal Search ตรง ๆ ไม่ผ่อนตัวกรอง ไม่เติมด้วย AI Search
+    // ไม่งั้นคำที่ไม่มีใครใช้ก็ได้ตัวเลขเยอะจากผลแบบกว้าง
+    if (runtime.probe) {
+      return { ids: normal.pool.map((item) => item.id).filter(Boolean).slice(0, need), totalAvailable: null, pagesScanned: normal.pagesScanned, probe: true };
+    }
     if (!normal.pool.length && layers.length > 1) {
       for (const layer of layers.slice(1)) {
         const dropped = (layer.dropped || []).join(', ') || 'ตัวกรองเสริม';

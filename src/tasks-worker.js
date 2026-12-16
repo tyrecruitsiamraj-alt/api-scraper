@@ -25,7 +25,9 @@ import {
   pendingExtractionsForRuns,
   listZeroYieldSearchTerms,
   recommendedSourcingTerms,
+  recentTermProbes,
   recoverStaleRunningTasks,
+  saveTermProbe,
   saveCachedFamilyPlan,
   saveExtraction,
   setTaskAdjacentPlan,
@@ -35,7 +37,8 @@ import {
   touchTask,
 } from './db/repositories.js';
 import { envInt, loadRuntime } from './config.js';
-import { runConnector } from './pipeline.js';
+import { probeSearchTerms, runConnector } from './pipeline.js';
+import { PROBE_CAP, PROBE_FRESH_DAYS, PROBE_MAX_TERMS, rankProbedTerms } from './core/term-probe.js';
 import { extractAttachment } from './core/ollama.js';
 import { hasPdfTool, ocrModel } from './core/ai-models.js';
 import { contactsFromText } from './core/contacts.js';
@@ -182,6 +185,32 @@ function alertNetworkDown(platform, rawError) {
   ).catch(() => {});
 }
 
+/**
+ * ลองค้นคำค้นทีละคำ (ดูแค่รายการผลค้น ไม่เปิดโปรไฟล์) แล้วเรียงคนเยอะก่อน · ผลที่ลองไว้ไม่เกิน PROBE_FRESH_DAYS วันใช้ซ้ำ
+ * คืน { ranked, dropped, rows } — rows = ตัวเลขต่อคำไว้โชว์บนหน้างาน
+ */
+async function probeAndRankTerms(t, connector, criteria, terms, runtime) {
+  const platform = connector.platform;
+  const location = String((t.criteria || {}).province || '');
+  const list = terms.slice(0, PROBE_MAX_TERMS);
+  const counts = await recentTermProbes({ platform, location, terms: list, days: PROBE_FRESH_DAYS }).catch(() => new Map());
+  const missing = list.filter((term) => !counts.has(term));
+  if (missing.length) {
+    console.log(`  🔎 ลองค้นก่อนเปิดโปรไฟล์ ${missing.length} คำ: ${missing.join(', ')}`);
+    const fresh = await probeSearchTerms(connector, criteria, missing, runtime, { cap: PROBE_CAP, onHeartbeat: () => touchTask(t.id) });
+    for (const [term, v] of fresh) {
+      if (v.count == null) continue;
+      counts.set(term, v);
+      await saveTermProbe({ platform, location, term, count: v.count, capped: v.capped }).catch(() => {});
+    }
+  }
+  const { ranked, dropped } = rankProbedTerms(list, counts);
+  const rows = [...ranked, ...dropped].map((term) => ({ term, count: counts.get(term)?.count ?? null, capped: Boolean(counts.get(term)?.capped) }));
+  // ทุกคำได้ 0 = ไม่มีคำไหนดีกว่ากัน คงลำดับเดิมให้รอบค้นจริงตัดสิน (ไม่ทิ้งงานทั้งใบ)
+  if (!ranked.length) return { ranked: terms, dropped: [], rows };
+  return { ranked: [...ranked, ...terms.slice(PROBE_MAX_TERMS)], dropped, rows };
+}
+
 export async function runTask(t, runtime) {
   const claimedTask = await claimTaskExecution(t.id);
   if (!claimedTask) {
@@ -289,12 +318,22 @@ export async function runTask(t, runtime) {
       // contain roles that share a technical/service gate but are not valid
       // substitutes (for example Data Tester and aircraft technician). Trends
       // may inform wording, but sourcing expansion must remain role-safe.
-      criteria.position = descPositions[0]; // ตำแหน่งแรก (ตรงสุด) = base scrape
+      // ลองค้นทุกคำก่อนเปิดโปรไฟล์ (เจ้าของ 16 ธ.ค. 2569): คำที่เว็บไม่เจอใครตัดทิ้ง · คนเยอะค้นก่อน
+      let probe = null;
+      try {
+        probe = await probeAndRankTerms(t, connector, criteria, descPositions, runtime);
+        if (probe.ranked.length) descPositions = probe.ranked;
+        if (probe.dropped.length) console.log(`  🔎 ตัดคำที่ค้นแล้วไม่เจอใคร: ${probe.dropped.join(', ')}`);
+      } catch (e) {
+        console.warn(`  🔎 ลองค้นคำค้นไม่สำเร็จ (${e.message}) — ค้นตามลำดับที่ AI เสนอ`);
+      }
+      criteria.position = descPositions[0]; // ตำแหน่งแรก (คนเยอะสุดจากการลองค้น) = base scrape
       console.log(`  🧭 ${dp.familyLabel || ''} → [${descPositions.join(', ')}]`);
       try {
         await setTaskAdjacentPlan(t.id, {
           family: dp.family, family_label: dp.familyLabel, reason: dp.reason, model: dp.model,
           from_description: jobDesc, positions: descPositions, target, sourcing_spec: qualificationSpec,
+          ...(probe ? { probe: probe.rows, probe_dropped: probe.dropped } : {}),
         });
       } catch { /* non-fatal */ }
     } else if (titleUsableAsRole(searchIdentity.searchTitle) || searchIdentity.keyword) {

@@ -1781,6 +1781,9 @@ export type AdjacentPlan = {
   suggested?: { yellow?: string[]; red?: string[]; excluded?: { name: string; reason: string }[] };
   filled?: number;
   target?: number;
+  /** ผลลองค้นก่อนเปิดโปรไฟล์: จำนวนคนในรายการผลค้นต่อคำ (count null = ลองค้นไม่สำเร็จ) */
+  probe?: { term: string; count: number | null; capped?: boolean }[];
+  probe_dropped?: string[];
 };
 
 export type TaskRow = {

@@ -403,6 +403,49 @@ export async function linkCandidateToTask(client, { taskId, candidateId, sourceI
   return { isNewForTask: false, becameQualified: previousStatus !== 'qualified' && status === 'qualified', previousStatus };
 }
 
+/**
+ * ผลลองค้นคำค้นก่อนเปิดโปรไฟล์ (เจ้าของ 16 ธ.ค. 2569 "เอาคำไปค้นหาก่อนว่าคนค้นหาคำนี้เยอะไหม")
+ * จำต่อเว็บ·จังหวัด·คำ ใช้ซ้ำได้ในช่วงสั้น ๆ ไม่ต้องค้นคำเดิมทุกงาน · result_count เต็มเพดาน = capped
+ */
+let termProbeTableReady = false;
+async function ensureTermProbeTable() {
+  if (termProbeTableReady) return;
+  await query(`CREATE TABLE IF NOT EXISTS search_term_probes (
+    platform     text NOT NULL,
+    location     text NOT NULL DEFAULT '',
+    search_term  text NOT NULL,
+    result_count integer NOT NULL,
+    capped       boolean NOT NULL DEFAULT false,
+    probed_at    timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (platform, location, search_term)
+  )`);
+  termProbeTableReady = true;
+}
+
+/** ผลลองค้นที่ยังใหม่ (ไม่เกิน days วัน) ของคำเหล่านี้ → Map(term → { count, capped }) */
+export async function recentTermProbes({ platform, location = '', terms = [], days = 14 }) {
+  if (!terms.length) return new Map();
+  await ensureTermProbeTable();
+  const { rows } = await query(
+    `SELECT search_term, result_count, capped FROM search_term_probes
+      WHERE platform=$1 AND location=$2 AND search_term = ANY($3::text[])
+        AND probed_at >= now() - ($4::int * interval '1 day')`,
+    [platform, location ?? '', terms, days],
+  );
+  return new Map(rows.map((r) => [r.search_term, { count: Number(r.result_count), capped: Boolean(r.capped) }]));
+}
+
+export async function saveTermProbe({ platform, location = '', term, count, capped = false }) {
+  await ensureTermProbeTable();
+  await query(
+    `INSERT INTO search_term_probes (platform, location, search_term, result_count, capped, probed_at)
+     VALUES ($1,$2,$3,$4,$5,now())
+     ON CONFLICT (platform, location, search_term) DO UPDATE SET
+       result_count=EXCLUDED.result_count, capped=EXCLUDED.capped, probed_at=now()`,
+    [platform, location ?? '', term, Math.max(0, Math.round(count)), Boolean(capped)],
+  );
+}
+
 export async function recommendedSourcingTerms({ jobFamily = '', location = '', platform, limit = 5 }) {
   const { rows } = await query(
     `SELECT search_term, attempt_count, opened_count, qualified_count, confidence,

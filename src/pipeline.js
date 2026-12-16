@@ -90,6 +90,73 @@ function isSessionError(e) {
 }
 
 /**
+ * ลองค้นทีละคำก่อนเปิดโปรไฟล์ — ดูแค่จำนวนในรายการผลค้น ไม่เปิดเรซูเม่ ไม่กินโควต้า (เจ้าของ 16 ธ.ค. 2569)
+ * ใช้ตัวกรองบนเว็บชุดเดียวกับรอบค้นจริง (siteCriteria) · คืน Map(term → { count, capped, accepted })
+ * count = null เมื่อลองค้นไม่สำเร็จ (ไม่ใช่หลักฐานว่าไม่มีคน) · บัญชีพักอยู่ = ไม่ล็อกอิน คืน Map ว่าง
+ */
+export async function probeSearchTerms(connector, criteria, terms, runtime, { cap = 30, onHeartbeat } = {}) {
+  const out = new Map();
+  if (!terms.length) return out;
+  const provider = resolveProvider(connector.platform);
+  if (await getConnectorCooldownUntil(connector.id)) return out;
+  const { siteCriteria } = splitCriteria(criteria, { siteGender: siteFiltersGender(connector.platform) });
+  let browser = null;
+  let context = null;
+  try {
+    const loginController = new AbortController();
+    const sess = await withTimeout(
+      provider.getSession({
+        headless: provider.headful ? false : runtime.headless,
+        debug: runtime.debug,
+        username: connector.username,
+        password: connector.password(),
+        storageState: connector.session_state ?? undefined,
+        forceLogin: !connector.session_state && Boolean(connector.username),
+        onHeartbeat,
+        signal: loginController.signal,
+      }),
+      LOGIN_TIMEOUT_MS,
+      'login',
+      { onTimeout: () => loginController.abort() },
+    );
+    browser = sess.browser;
+    context = sess.context;
+    await saveConnectorSession(connector.id, await sess.dumpState());
+    for (const term of terms) {
+      await onHeartbeat?.();
+      try {
+        const probeCriteria = { ...siteCriteria, position: term, maxCandidates: cap };
+        delete probeCriteria.keyword;
+        const r = await withTimeout(
+          provider.searchResumeIds(sess, probeCriteria, { ...runtime, probe: true }),
+          SEARCH_TIMEOUT_MS,
+          'search',
+        );
+        const count = Array.isArray(r?.ids) ? r.ids.length : 0;
+        out.set(term, { count, capped: count >= cap, accepted: true });
+      } catch (e) {
+        // เว็บไม่รับคำนี้เป็นตำแหน่ง (JobBKK ไม่มีชิป) = ค้นคำนี้ไม่ได้จริง นับเป็น 0
+        if (/JOBBKK_FILTER_NOT_APPLIED: Normal Search ไม่ยืนยันตำแหน่ง/.test(String(e?.message))) {
+          out.set(term, { count: 0, capped: false, accepted: false });
+        } else {
+          out.set(term, { count: null, capped: false, accepted: false });
+          console.warn(`  [${connector.label}] ลองค้น "${term}" ไม่สำเร็จ: ${String(e?.message).split('\n')[0].slice(0, 160)}`);
+          if (isSessionError(e)) break;
+        }
+      }
+      console.log(`  [${connector.label}] ลองค้น "${term}" → ${out.get(term).count ?? '?'}${out.get(term).capped ? '+' : ''} คน`);
+      await sleep(1500 + Math.floor(Math.random() * 2000));
+    }
+  } catch (e) {
+    console.warn(`  [${connector.label}] ลองค้นคำค้นไม่สำเร็จ (${String(e?.message).slice(0, 160)}) — ค้นตามลำดับเดิม`);
+  } finally {
+    if (provider.logout && context) await provider.logout(context, { debug: runtime.debug }).catch(() => {});
+    if (browser) await browser.close().catch(() => {});
+  }
+  return out;
+}
+
+/**
  * Run one scrape for a connector and persist everything to Postgres.
  * Honors per-round limit, daily cap, rate limiting, and soft-ban cooldown.
  */
