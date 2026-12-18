@@ -240,6 +240,16 @@ export function buildSearchUrl(criteria, page = 1) {
   return `${SEARCH}?${p.toString()}`;
 }
 
+/**
+ * หน้า "เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง Code : 401" = JobThai ไม่ให้บัญชีนี้ค้นเรซูเม่ (HTTP ยังตอบ 200)
+ * 18 ธ.ค. 2569: ล็อกอินผ่าน แต่ทุกคำค้นได้หน้านี้ ระบบอ่านเป็น "ไม่เจอใคร" 249 รอบ ไม่มีใครรู้
+ * (หน้าข้อมูลบริษัทเขียนวันสิ้นสุดสมาชิก 23 ต.ค. 69) — ต้องหยุดและบอกเหตุ ไม่ใช่นับ 0
+ */
+export const JOBTHAI_ACCESS_DENIED = 'JobThai ไม่ให้ค้นเรซูเม่ (Code 401) — บัญชีอาจหมดสิทธิ์ ดูวันสิ้นสุดสมาชิกที่หน้าข้อมูลบริษัทของ JobThai';
+export function isAccessDeniedPage(html) {
+  return /เกิดข้อผิดพลาด[\s\S]{0,120}Code\s*:\s*40[13]\b/u.test(String(html ?? '').slice(0, 20000));
+}
+
 async function getText(request, url, runtime = {}) {
   return withRetry(async () => {
     try {
@@ -247,6 +257,7 @@ async function getText(request, url, runtime = {}) {
       const body = await res.text();
       const ban = detectSoftBan({ status: res.status(), finalUrl: res.url(), body });
       if (ban.banned) throw fatal(`soft_ban:${ban.reason}`);
+      if (isAccessDeniedPage(body)) throw fatal(JOBTHAI_ACCESS_DENIED);
       if (!res.ok()) throw new Error(`HTTP ${res.status()} for ${url}`);
       assertAuthed(res.url(), body);
       return body;

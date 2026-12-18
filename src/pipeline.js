@@ -141,7 +141,7 @@ export async function probeSearchTerms(connector, criteria, terms, runtime, { ca
         } else {
           out.set(term, { count: null, capped: false, accepted: false });
           console.warn(`  [${connector.label}] ลองค้น "${term}" ไม่สำเร็จ: ${String(e?.message).split('\n')[0].slice(0, 160)}`);
-          if (isSessionError(e)) break;
+          if (isSessionError(e) || e?.fatal) break; // เว็บไม่ให้ค้น/โดนแบน: ลองคำต่อไปก็ได้ผลเดิม ไม่ยิงซ้ำ
         }
       }
       console.log(`  [${connector.label}] ลองค้น "${term}" → ${out.get(term).count ?? '?'}${out.get(term).capped ? '+' : ''} คน`);

@@ -13,6 +13,7 @@ import { query, withTransaction } from '../db/pool.js';
 import { linkCandidateToTask } from '../db/repositories.js';
 import { evaluateResumeQualification } from './resume-qualification.js';
 import { taskEntryGaps } from './resume-completeness.js';
+import { judgeJobFit } from './jd-fit.js';
 
 export const BANK_MATCH_LABEL = 'จากคลังผู้สมัคร';
 const SCAN_LIMIT = 400;
@@ -90,7 +91,18 @@ export async function matchBankCandidates({ taskId, criteria = {}, qualification
       LIMIT ${SCAN_LIMIT}`,
     params,
   );
-  const ranked = rankBankCandidates(rows, { criteria, qualificationSpec, limit });
+  // เนื้องานคือตัวตัดสิน (เจ้าของ 18 ธ.ค. 2569): คนในคลังที่ชื่อตำแหน่งเข้าเกณฑ์ ต้องให้ AI เทียบกับเนื้องานก่อน
+  // เผื่อคนไว้ 3 เท่าเพราะบางคนจะตกตอนเทียบ · AI ตัดสินไม่ได้ = ไม่เติมจากคลัง (ไปค้นเว็บแทน) ไม่ใช่ปล่อยผ่าน
+  const jobDesc = clean(criteria.job_description);
+  let ranked = rankBankCandidates(rows, { criteria, qualificationSpec, limit: jobDesc ? Math.min(30, limit * 3) : limit });
+  let rejectedByJd = 0;
+  if (jobDesc && ranked.length) {
+    const verdicts = await judgeJobFit({ jobDesc, candidates: ranked.map((r) => r.row) });
+    if (!verdicts) return { scanned: rows.length, linked: 0, qualified: 0, jdUnavailable: true };
+    const fits = ranked.filter((_, i) => verdicts.get(i)?.fit === true);
+    rejectedByJd = ranked.length - fits.length;
+    ranked = fits.slice(0, limit);
+  }
   let qualified = 0;
   if (ranked.length) {
     await withTransaction(async (client) => {
@@ -106,5 +118,5 @@ export async function matchBankCandidates({ taskId, criteria = {}, qualification
       }
     });
   }
-  return { scanned: rows.length, linked: ranked.length, qualified };
+  return { scanned: rows.length, linked: ranked.length, qualified, rejectedByJd };
 }

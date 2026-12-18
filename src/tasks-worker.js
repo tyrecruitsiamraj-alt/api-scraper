@@ -376,8 +376,11 @@ export async function runTask(t, runtime) {
     const bankRoom = Math.min(remainingTarget, Math.max(0, bankLimit(target) - alreadyMatched));
     if (bankRoom > 0) {
       try {
-        const bank = await matchBankCandidates({ taskId: t.id, criteria, qualificationSpec, target: bankRoom });
-        console.log(`  📚 คลังผู้สมัคร: ดู ${bank.scanned} คน · ผ่านเกณฑ์เพิ่ม ${bank.qualified} คน (เติมได้ไม่เกิน ${bankRoom})`);
+        // เนื้องานไม่ส่งเข้าเว็บ (ลบออกจาก criteria แล้ว) แต่คลังต้องใช้เทียบ
+        const bankCriteria = { ...criteria, job_description: searchIdentity.jobDesc || (t.criteria || {}).job_description };
+        const bank = await matchBankCandidates({ taskId: t.id, criteria: bankCriteria, qualificationSpec, target: bankRoom });
+        const jdNote = bank.jdUnavailable ? ' · AI เทียบเนื้องานไม่ได้ ไม่เติมจากคลังรอบนี้' : bank.rejectedByJd ? ` · ไม่ตรงเนื้องาน ${bank.rejectedByJd} คน` : '';
+        console.log(`  📚 คลังผู้สมัคร: ดู ${bank.scanned} คน · ผ่านเกณฑ์เพิ่ม ${bank.qualified} คน (เติมได้ไม่เกิน ${bankRoom})${jdNote}`);
       } catch (e) {
         console.warn(`  📚 คลังผู้สมัคร: ค้นไม่สำเร็จ (${e.message}) — ไปค้นเว็บต่อ`);
       }
