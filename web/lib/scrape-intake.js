@@ -139,8 +139,10 @@ export function resolveSearchIdentityFromDescription(criteria = {}) {
     keyword,
     hasPosition,
     grounded,
-    // คำขอจาก Jarvis ตั้ง plan_from_description=true: วางแผนจากเนื้องานเสมอ เหมือนสร้างงานเอง
-    planFromDescription: Boolean(jobDesc && (criteria.plan_from_description === true || !hasPosition || !grounded)),
+    // มีเนื้องาน = แปลงเนื้องานเป็นชื่อตำแหน่งเสมอ แม้มีคนพิมพ์ชื่อตำแหน่งมา (ชื่อตำแหน่งยังเป็นคำค้นด้วย ไม่ทิ้ง)
+    // เจ้าของ 18 ธ.ค. 2569 "เนื้องานคือตัวตัดสิน ส่วนชื่อตำแหน่งให้มาก็ไม่ทิ้งยังเอาไว้"
+    // เดิมชื่อที่อยู่ในเนื้องานข้ามการแปลง: งาน Operation Manager ค้นคำเดียว ได้ 15 คน
+    planFromDescription: Boolean(jobDesc),
   };
 }
 

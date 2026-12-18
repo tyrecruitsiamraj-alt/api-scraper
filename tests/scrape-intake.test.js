@@ -246,7 +246,7 @@ test('มีเนื้องานสุขาภิบาลแล้วค�
   assert.equal(identity.planFromDescription, true);
 });
 
-test('ตำแหน่งช่างไฟฟ้าที่ grounded ในเนื้องานไฟ ไม่ถูกแทนด้วยแผนจากเนื้องาน', () => {
+test('มีเนื้องานแล้วแปลงเนื้องานเสมอ แม้ชื่อตำแหน่งอยู่ในเนื้องาน (ชื่อตำแหน่งยังเก็บไว้เป็นคำค้น)', () => {
   const identity = resolveSearchIdentityFromDescription({
     position: 'ช่างไฟฟ้า',
     keyword: 'ไฟฟ้า',
@@ -254,7 +254,7 @@ test('ตำแหน่งช่างไฟฟ้าที่ grounded ใน�
   });
   assert.equal(identity.searchTitle, 'ช่างไฟฟ้า');
   assert.equal(identity.grounded, true);
-  assert.equal(identity.planFromDescription, false);
+  assert.equal(identity.planFromDescription, true);
 });
 
 test('hydrate copies duties into job_description without inventing filters', () => {
@@ -286,7 +286,7 @@ test('jobDescriptionFromJarvis: fields only when there is no caption', () => {
 
 test('plan_from_description forces planning even when the position is grounded', () => {
   const job_description = 'รับสมัครพนักงานขับรถ Valet parking';
-  assert.equal(resolveSearchIdentityFromDescription({ position: 'พนักงาน', job_description }).planFromDescription, false);
+  assert.equal(resolveSearchIdentityFromDescription({ position: 'พนักงาน', job_description }).planFromDescription, true);
   assert.equal(resolveSearchIdentityFromDescription({ position: 'พนักงาน', job_description, plan_from_description: true }).planFromDescription, true);
   assert.equal(resolveSearchIdentityFromDescription({ position: 'พนักงาน', plan_from_description: true }).planFromDescription, false);
 });

@@ -84,7 +84,7 @@ const DESC_TOOL = {
           'คำค้นตำแหน่ง "ภาษาไทยเท่านั้น" สั้น ๆ ที่ตรงกับเนื้องานนี้ ค้นในเว็บหางานไทยได้จริง อย่างน้อย 6 คำ รวมคำพ้องและตำแหน่งใกล้เคียงในสาย Family เดียวกัน เรียงจากตรงสุดก่อน ไม่ใช่ประโยคอธิบาย. ห้ามภาษาอังกฤษเด็ดขาด แม้เนื้องานจะมีศัพท์อังกฤษก็ต้องแปลงเป็นคำไทยที่คนไทยใช้ตั้งชื่อตำแหน่งในเรซูเม่',
       },
       job_dna: { type: 'string', description: 'แก่นของงานที่ใช้ตัดสินว่าผู้สมัครยังอยู่ในสายงานเดียวกัน' },
-      level: { type: 'string', enum: ['supervisor', 'staff'], description: 'supervisor = หน้าที่คุมคนอื่น (วางแผน/ควบคุมทีม จัดสรรกำลังคน ตรวจงาน/การเข้างานของลูกทีม) · staff = ลงมือทำเอง' },
+      level: { type: 'string', enum: ['manager', 'supervisor', 'staff'], description: 'manager = บริหารหลายทีม/หลายไซต์ผ่านหัวหน้างาน รับผิดชอบงบ กำไรขาดทุน หรือเป้าหมายธุรกิจ · supervisor = คุมทีมหน้างานเอง (วางแผน/ควบคุมทีม จัดสรรกำลังคน ตรวจงาน/การเข้างานของลูกทีม) · staff = ลงมือทำเอง' },
       hard_filters: {
         type: 'array',
         description: 'เงื่อนไขบังคับที่ระบุชัดในเนื้องานเท่านั้น ห้ามอนุมานเพิ่ม',
@@ -101,6 +101,23 @@ const DESC_TOOL = {
       reason: { type: 'string', description: 'เหตุผลสั้น ๆ ว่าทำไมเนื้องานนี้ควรค้นด้วยตำแหน่งเหล่านี้' },
     },
     required: ['family', 'family_label', 'positions', 'job_dna', 'level', 'hard_filters', 'reason'],
+  },
+};
+
+// JobThai: คำค้นอังกฤษได้ — schema เดิมสั่ง "ห้ามอังกฤษเด็ดขาด" ซึ่งขัดกับคำสั่งในข้อความ
+const DESC_TOOL_EN = {
+  ...DESC_TOOL,
+  input_schema: {
+    ...DESC_TOOL.input_schema,
+    properties: {
+      ...DESC_TOOL.input_schema.properties,
+      positions: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'คำค้นตำแหน่งสั้น ๆ ที่ตรงกับเนื้องานนี้ ไทยหรืออังกฤษตามที่คนเขียนในเรซูเม่จริง อย่างน้อย 6 คำ รวมคำพ้องและตำแหน่งใกล้เคียงในสาย Family และระดับงานเดียวกัน เรียงจากตรงสุดก่อน ไม่ใช่ประโยคอธิบาย',
+      },
+    },
   },
 };
 
@@ -196,9 +213,9 @@ export function titleUsableAsRole(title) {
  * ชื่อใบที่เอาไปค้นในเว็บหางานได้ตรง ๆ: เป็นชื่อตำแหน่ง ไม่มีอังกฤษ ไม่ยาวเกิน (กติกาเดียวกับคำค้นจาก AI)
  * เช่น "A/Reception" ใช้นับผ่านได้ แต่ไม่เอาไปค้น เพราะเรซูเม่ส่วนใหญ่เขียนตำแหน่งเป็นไทย
  */
-export function titleUsableAsSearchTerm(title) {
+export function titleUsableAsSearchTerm(title, { allowEnglish = false } = {}) {
   const t = String(title ?? '').replace(/\s+/g, ' ').trim();
-  return titleUsableAsRole(t) && isSearchableTerm(t);
+  return titleUsableAsRole(t) && isSearchableTerm(t, { allowEnglish });
 }
 
 /**
@@ -211,20 +228,29 @@ export function visibleLength(term) {
   return String(term ?? '').replace(THAI_COMBINING, '').length;
 }
 
-/** คำค้นที่เว็บหางานไทยรับได้: ไม่มีอังกฤษ และไม่ใช่วลีบรรยายยาว (นับแบบไม่รวมสระ/วรรณยุกต์) */
-export function isSearchableTerm(term) {
+/**
+ * คำค้นที่เว็บหางานรับได้: ไม่ใช่วลีบรรยายยาว (นับแบบไม่รวมสระ/วรรณยุกต์)
+ * JobBKK รับแค่คำไทยจากรายการของเว็บ · JobThai ค้นข้อความอิสระ คำอังกฤษได้ผล
+ * (16 ธ.ค. 2569: "Operation Manager" บน JobThai เจอ 25 คน — ตำแหน่งระดับผู้จัดการคนเขียนเป็นอังกฤษ)
+ */
+export function siteAcceptsEnglish(platform) {
+  return platform === 'jobthai';
+}
+export function isSearchableTerm(term, { allowEnglish = false } = {}) {
   const t = String(term ?? '').trim();
-  return Boolean(t) && !/[A-Za-z]/.test(t) && visibleLength(t) <= 22;
+  if (!t) return false;
+  if (/[A-Za-z]/.test(t)) return allowEnglish && /^[A-Za-z][A-Za-z &/.-]*$/.test(t) && t.length <= 30;
+  return visibleLength(t) <= 22;
 }
 
 /** งานหัวหน้าต้องมีคำค้นอย่างน้อยเท่านี้ — 15 ธ.ค. 2569 ใบ "ช่างเทคนิค" เหลือคำเดียว "ช่างควบคุมงาน" */
 const MIN_SUPERVISOR_TERMS = 3;
 
-export function anchorPlanToTitle(plan, title) {
+export function anchorPlanToTitle(plan, title, { allowEnglish = false } = {}) {
   const t = String(title ?? '').replace(/\s+/g, ' ').trim();
   if (!t || !plan) return plan;
   if (!titleUsableAsRole(t)) return plan;
-  const searchTitle = titleUsableAsSearchTerm(t) ? t : '';
+  const searchTitle = titleUsableAsSearchTerm(t, { allowEnglish }) ? t : '';
   const titlePlan = knownPositionsFromDescription(t);
   let anchored = plan;
   if (titlePlan && plan.family && titlePlan.family !== plan.family) {
@@ -241,6 +267,11 @@ export function anchorPlanToTitle(plan, title) {
   const inTitle = (titlePlan?.positions || []).filter((p) => t.includes(p)).sort((a, b) => b.length - a.length)[0];
   // ระดับงานดูจากเนื้องาน: ชื่อ "ช่างอาคาร" แต่เนื้องานวางแผน/คุมทีม = หัวหน้า — ชื่อตำแหน่งบอกแค่สายงาน
   // ห้ามเอาชื่อระดับพนักงานกลับมาเป็นคำค้นหรือนับว่าผ่าน (เจ้าของ 16 พ.ย. 2569 "ค้นหาคนสวน ต่อให้เจอก็ไม่ตอบโจทย์")
+  if (anchored.level === 'manager') {
+    const titleIsManager = keepLevelTerms([t], 'manager').length > 0;
+    const positions = keepLevelTerms([titleIsManager ? searchTitle : '', ...anchored.positions], 'manager');
+    return { ...anchored, positions: positions.length ? positions : anchored.positions, titleTerm: titleIsManager ? t : undefined };
+  }
   if (anchored.level === 'supervisor') {
     const titleIsSupervisor = keepLevelTerms([t], 'supervisor').length > 0;
     let positions = keepLevelTerms([titleIsSupervisor ? searchTitle : inTitle || searchTitle, ...anchored.positions], 'supervisor');
@@ -258,9 +289,16 @@ export function anchorPlanToTitle(plan, title) {
  * งานระดับหัวหน้า: เก็บเฉพาะคำค้นที่เป็นตำแหน่งคุมคน (เจ้าของ 16 พ.ย. 2569 "ค้นหาคนสวน ต่อให้เจอก็ไม่ตอบโจทย์")
  * ใช้กับคำจาก AI · Google Trends · คำที่เคยได้คนเยอะ — ไม่พึ่งให้ AI ทำตามคำสั่งเอง
  */
-const SUPERVISOR_TERM = /หัวหน้า|ผู้ควบคุม|ควบคุมงาน|โฟร์แมน|ฟอร์แมน|ซุปเปอร์ไวเซอร์|ซูเปอร์ไวเซอร์|ผู้จัดการ|ผู้ดูแลทีม|ผู้ประสานงานโครงการ/;
+const SUPERVISOR_TERM = /หัวหน้า|ผู้ควบคุม|ควบคุมงาน|โฟร์แมน|ฟอร์แมน|ซุปเปอร์ไวเซอร์|ซูเปอร์ไวเซอร์|ผู้จัดการ|ผู้ดูแลทีม|ผู้ประสานงานโครงการ|supervisor|manager|foreman|leader/i;
+/**
+ * งานระดับผู้จัดการ: เก็บแค่ตำแหน่งผู้จัดการ/หัวหน้าฝ่ายขึ้นไป
+ * 16 ธ.ค. 2569: ใบ Operation Manager (คุมหลายไซต์ผ่านหัวหน้างาน รับผิดชอบ P&L) ระบบมีแค่ระดับหัวหน้า
+ * AI ใส่ "หัวหน้างาน" "ซุปเปอร์ไวเซอร์" "ผู้ควบคุมงาน" ปน — JobBKK ได้หัวหน้าไลน์ผลิต ช่างซ่อมบำรุง ไม่ตรงงาน
+ */
+const MANAGER_TERM = /ผู้จัดการ|ผู้อำนวยการ|หัวหน้าฝ่าย|manager|director|head of/i;
 export function keepLevelTerms(terms, level) {
   const list = cleanList(terms);
+  if (level === 'manager') return list.filter((t) => MANAGER_TERM.test(t));
   return level === 'supervisor' ? list.filter((t) => SUPERVISOR_TERM.test(t)) : list;
 }
 
@@ -459,10 +497,11 @@ export async function positionsFromDescription({ description, province, platform
   const desc = String(description || '').trim();
   if (!desc) return null;
 
+  const allowEnglish = siteAcceptsEnglish(platform);
   const knownPlan = knownPositionsFromDescription(desc);
   // A short phrase is already a recognizable job title, not a detailed job
   // description. Prefer the stable dictionary and start sourcing immediately.
-  if (knownPlan && desc.length <= 40) return anchorPlanToTitle(knownPlan, title);
+  if (knownPlan && desc.length <= 40) return anchorPlanToTitle(knownPlan, title, { allowEnglish });
 
   const ctx = [
     `เนื้องาน/ภาระงานที่ต้องการหาคนมาทำ:\n"${desc}"`,
@@ -476,16 +515,19 @@ export async function positionsFromDescription({ description, province, platform
       TAXONOMY +
       '\n\n## งานตอนนี้\nผู้ใช้ให้ "เนื้องาน" (ไม่ใช่ชื่อตำแหน่ง) มา จงสรุปว่าเนื้องานนี้อยู่ Family ไหน แล้วเสนอ "คำค้นตำแหน่ง" ที่คนทำงานเนื้อแบบนี้มักใช้ตั้งชื่อตำแหน่งในเรซูเม่ เรียงจากตรงที่สุดไปใกล้เคียง เพื่อเอาไปค้นในเว็บหางานให้ได้ผู้สมัครมากที่สุด\nเป้าหมายคือ "กวาดผู้สมัครให้ได้จำนวนมาก" ให้คำค้นหลากหลาย 8–10 คำ (ระบบจะลองค้นทุกคำบนเว็บแล้วเรียงตามจำนวนคนที่เจอเอง) ครอบคลุมคำพ้องและตำแหน่งใกล้เคียงในสาย Family เดียวกัน ห้ามหลุดนอก Family' +
       '\n\n## สำคัญมาก: คำค้นต้องเป็นภาษาไทยเท่านั้น และต้อง "สั้น-กว้าง-เป็นคำที่คนใช้จริง"\nเว็บหางานเป็นเว็บไทย เรซูเม่คนไทยตั้งชื่อตำแหน่งเป็นไทย ถ้าตอบเป็นอังกฤษจะค้นไม่เจอเลย (ได้ 0 คน). ห้ามมีตัวอักษรอังกฤษในคำค้นแม้แต่คำเดียว.\nกฎความสั้น (สำคัญที่สุด): คำค้นคือ "ชื่อตำแหน่งกว้าง ๆ" ที่คนเขียนในเรซูเม่จริง ยาวไม่เกิน ~4 พยางค์หลัก ห้ามเป็นวลีบรรยายสเปกงาน.\nดี: "พนักงานขาย", "เซลล์", "ที่ปรึกษาการขาย", "นักพัฒนาธุรกิจ", "ธุรการ", "โปรแกรมเมอร์"\nแย่ (ห้ามเด็ดขาด — ค้นแล้วได้ 0): "ผู้เชี่ยวชาญด้านเทคโนโลยีการสื่อสารองค์กร", "เจ้าหน้าที่พรีเซลซอฟต์แวร์", "ที่ปรึกษาการขายโซลูชันดิจิทัล", "พนักงานขายระบบคอมพิวเตอร์"\nข้อมูลจริงจากเว็บ: "เซลล์"=100 คน, "พนักงานขาย"=200+, "นักพัฒนาธุรกิจ"=3, "นักขายซอฟต์แวร์"=0 — คำประกอบหลายส่วนแทบไม่มีใครเขียนในเรซูเม่.\nกฎบังคับ: อย่างน้อยครึ่งหนึ่งของลิสต์ต้องเป็น "คำตำแหน่งพื้นฐานยอดนิยม" (1 คำ เช่น "เซลล์", "ธุรการ", "แคชเชียร์") และเรียงคำพื้นฐานพวกนี้ไว้ต้น ๆ. ระบบมีตัวกรอง อายุ/วุฒิ/จังหวัด แม่น ๆ อยู่หลังบ้านแล้ว ไม่ต้องกลัวกว้างเกิน' +
-      '\n\n## ระดับงาน (สำคัญ — ดูจากหน้าที่ ไม่ใช่ชื่อตำแหน่งที่แนบมา)\nชื่อตำแหน่งในใบขอเป็นแค่คำใบ้และอาจผิด ถ้าหน้าที่บอกว่าคุมคนอื่น เช่น วางแผน/ควบคุมการปฏิบัติงานของทีม จัดสรรกำลังคน ตรวจงานลูกทีม ตรวจการเข้างาน ขาด ลา ของพนักงาน ประสานลูกค้าแก้ปัญหาหน้างาน = งานระดับหัวหน้า\nงานระดับหัวหน้า (level = supervisor): ทุกคำค้นต้องเป็นตำแหน่งหัวหน้าในสายเดียวกัน (เช่น งานสวน → "หัวหน้าคนสวน", "หัวหน้างานสวน", "หัวหน้าไซต์งาน", "ผู้ควบคุมงาน", "โฟร์แมน", "ซุปเปอร์ไวเซอร์") ห้ามมีตำแหน่งพนักงานปฏิบัติการ (เช่น "คนสวน", "พนักงานดูแลสวน") เพราะต่อให้เจอก็ทำงานคุมทีมไม่ได้\nถ้าหน้าที่เป็นงานลงมือทำเอง ไม่มีการคุมคน (level = staff) ให้ใช้ระดับพนักงานตามปกติ' +
+      '\n\n## ระดับงาน (สำคัญ — ดูจากหน้าที่ ไม่ใช่ชื่อตำแหน่งที่แนบมา)\nชื่อตำแหน่งในใบขอเป็นแค่คำใบ้และอาจผิด ถ้าหน้าที่บอกว่าคุมคนอื่น เช่น วางแผน/ควบคุมการปฏิบัติงานของทีม จัดสรรกำลังคน ตรวจงานลูกทีม ตรวจการเข้างาน ขาด ลา ของพนักงาน ประสานลูกค้าแก้ปัญหาหน้างาน = งานระดับหัวหน้า\nงานระดับหัวหน้า (level = supervisor): ทุกคำค้นต้องเป็นตำแหน่งหัวหน้าในสายเดียวกัน (เช่น งานสวน → "หัวหน้าคนสวน", "หัวหน้างานสวน", "หัวหน้าไซต์งาน", "ผู้ควบคุมงาน", "โฟร์แมน", "ซุปเปอร์ไวเซอร์") ห้ามมีตำแหน่งพนักงานปฏิบัติการ (เช่น "คนสวน", "พนักงานดูแลสวน") เพราะต่อให้เจอก็ทำงานคุมทีมไม่ได้\nถ้าหน้าที่เป็นงานลงมือทำเอง ไม่มีการคุมคน (level = staff) ให้ใช้ระดับพนักงานตามปกติ\nงานระดับผู้จัดการ (level = manager): บริหารหลายทีม/หลายไซต์/หลายโครงการผ่านหัวหน้างาน หรือรับผิดชอบงบ กำไรขาดทุน (P&L) เป้าหมายธุรกิจ ทุกคำค้นต้องเป็นตำแหน่งผู้จัดการ (เช่น "ผู้จัดการฝ่ายปฏิบัติการ", "ผู้จัดการโครงการ", "ผู้จัดการไซต์") ห้ามคำระดับหัวหน้างาน เช่น "หัวหน้างาน", "ซุปเปอร์ไวเซอร์", "ผู้ควบคุมงาน" เพราะประสบการณ์ไม่ถึง และห้ามคำกว้างยอดนิยมที่ไม่ใช่ผู้จัดการ' +
+      (allowEnglish
+        ? '\n\n## เว็บนี้ค้นคำอังกฤษได้\nเว็บนี้ (JobThai) ค้นข้อความอิสระ และคนไทยระดับผู้จัดการ/สายออฟฟิศมักเขียนชื่อตำแหน่งในเรซูเม่เป็นอังกฤษ ให้ใส่ชื่อตำแหน่งภาษาอังกฤษที่คนใช้จริงได้ (เช่น "Operation Manager", "Project Manager") ปนกับคำไทย ยกเว้นกฎ "ไทยเท่านั้น" ข้างบน แต่ยังต้องสั้นและเป็นชื่อตำแหน่ง ไม่ใช่วลีบรรยาย'
+        : '') +
       '\n\n## Hard Filter\nดึงเฉพาะเงื่อนไขบังคับที่ผู้ใช้เขียนชัดในเนื้องาน เช่น ต้องมีใบขับขี่หรือทักษะเฉพาะ ห้ามสร้างเงื่อนไขเพิ่มเอง ถ้าไม่มีให้ส่ง hard_filters เป็น [] แต่ยังต้องสรุป job_dna ของสายงาน\n\n## รูปแบบคำตอบ (บังคับ)\nตอบเป็น JSON object เดียว ใช้ key เป๊ะ ๆ ตามนี้ ห้ามใช้ job_family หรือ reasoning:\n{"family":"D","family_label":"📋 Service-Operational","level":"staff","positions":["พนักงานคลังสินค้า","พนักงานสโตร์","พนักงานแพ็คสินค้า","พนักงานขับโฟล์คลิฟท์","ธุรการคลัง","เจ้าหน้าที่จัดส่ง"],"job_dna":"ความถูกต้องและการทำงานตามระบบคลัง","hard_filters":[{"field":"license","value":"ใบขับขี่โฟล์คลิฟท์","evidence_terms":["ใบขับขี่โฟล์คลิฟท์","ใบอนุญาตขับโฟล์คลิฟท์"]}],"reason":"..."}',
-    tool: DESC_TOOL,
+    tool: allowEnglish ? DESC_TOOL_EN : DESC_TOOL,
     userMsg: `แปลงเนื้องานนี้เป็นชุดคำค้นตำแหน่ง:\n${ctx}`,
   });
-  if (!res) return anchorPlanToTitle(knownPlan, title);
+  if (!res) return anchorPlanToTitle(knownPlan, title, { allowEnglish });
   const out = res.out;
   let positions = cleanList(out?.positions);
   // sanitize กันโมเดลดื้อ: ตัดคำที่มีอังกฤษปน + วลียาวเกินจริง (คนไม่เขียนแบบนี้ในเรซูเม่ → ค้นได้ 0)
-  const isSearchable = isSearchableTerm;
+  const isSearchable = (term) => isSearchableTerm(term, { allowEnglish });
   const searchable = positions.filter(isSearchable);
   if (searchable.length > 0) {
     if (searchable.length < positions.length) {
@@ -497,10 +539,10 @@ export async function positionsFromDescription({ description, province, platform
     positions = positions.sort((a, b) => a.length - b.length).slice(0, 3);
     console.warn(`  [job-family] คำค้นทุกคำยาวเกิน — ใช้ 3 คำสั้นสุดแทน: ${positions.join(', ')}`);
   }
-  const level = out?.level === 'supervisor' ? 'supervisor' : 'staff';
-  if (level === 'supervisor') {
+  const level = out?.level === 'manager' || out?.level === 'supervisor' ? out.level : 'staff';
+  if (level !== 'staff') {
     const kept = keepLevelTerms(positions, level);
-    if (kept.length < positions.length) console.warn(`  [job-family] งานระดับหัวหน้า ตัดคำค้นระดับพนักงานออก: ${positions.filter((p) => !kept.includes(p)).join(', ')}`);
+    if (kept.length < positions.length) console.warn(`  [job-family] งานระดับ${level === 'manager' ? 'ผู้จัดการ' : 'หัวหน้า'} ตัดคำค้นที่ระดับต่ำกว่าออก: ${positions.filter((p) => !kept.includes(p)).join(', ')}`);
     positions = kept;
   }
   if (!out || positions.length === 0) {
@@ -524,5 +566,5 @@ export async function positionsFromDescription({ description, province, platform
     reason: String(out.reason || '').trim(),
     model: res.modelUsed,
   };
-  return anchorPlanToTitle(generatedPlan, title);
+  return anchorPlanToTitle(generatedPlan, title, { allowEnglish });
 }
