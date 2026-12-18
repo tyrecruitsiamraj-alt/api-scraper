@@ -22,7 +22,8 @@ export function AutoRefresh({ seconds = 8 }: { seconds?: number }) {
     };
 
     const t = setInterval(() => {
-      if (interacting()) return;
+      // แท็บถูกซ่อน = ไม่มีใครดู ไม่ต้องถาม server (แต่ละครั้งคือคำขอบน Vercel)
+      if (document.hidden || interacting()) return;
       router.refresh();
     }, Math.max(3, seconds) * 1000);
     return () => clearInterval(t);

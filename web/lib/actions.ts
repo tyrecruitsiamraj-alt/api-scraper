@@ -47,7 +47,7 @@ import {
   deleteConnector,
   updateScraperConnector,
   updateFacebookAccount,
-  deleteFacebookAccount,
+  retireFacebookAccount,
   returnFacebookAccountToPosting,
   deleteTask,
   enqueueScrapeForTask,
@@ -1450,12 +1450,15 @@ export async function returnToPostingAction(formData: FormData) {
   revalidatePath('/settings/quota');
 }
 
-export async function deleteFacebookAccountAction(formData: FormData) {
-  await requireSession();
+/** ปุ่ม "เลิกใช้" บัญชี Facebook — ไม่ลบแถว คืนได้จากปุ่ม "กลับมาใช้โพสต์" */
+export async function retireFacebookAccountAction(formData: FormData) {
+  const session = await getServerSession(authOptions);
+  if (!session) throw new Error('unauthorized');
   const id = String(formData.get('id') ?? '').trim();
-  if (id) await deleteFacebookAccount(id);
+  if (id) await retireFacebookAccount(id, session.user?.email ?? session.user?.name ?? null);
   revalidatePath('/settings');
   revalidatePath('/settings/connectors');
+  revalidatePath('/settings/quota');
 }
 
 /** เพดานเปิดโปรไฟล์ต่อวันของบัญชีค้นหาหนึ่งบัญชี (หน้าโควต้าการใช้งาน) — ตัวค้นตัดสินด้วยค่านี้ */

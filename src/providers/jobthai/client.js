@@ -247,7 +247,9 @@ export function buildSearchUrl(criteria, page = 1) {
  */
 export const JOBTHAI_ACCESS_DENIED = 'JobThai ไม่ให้ค้นเรซูเม่ (Code 401) — บัญชีอาจหมดสิทธิ์ ดูวันสิ้นสุดสมาชิกที่หน้าข้อมูลบริษัทของ JobThai';
 export function isAccessDeniedPage(html) {
-  return /เกิดข้อผิดพลาด[\s\S]{0,120}Code\s*:\s*40[13]\b/u.test(String(html ?? '').slice(0, 20000));
+  // หน้าจริงยาว ~234,000 ตัวอักษร ข้อความผิดพลาดอยู่ราวตัวที่ 85,000 (หลังเมนูและสคริปต์) — ต้องหาทั้งหน้า
+  // (รอบแรกหาแค่ 20,000 ตัวแรก ไม่เจอ งาน 15:34 วันที่ 18 ยังนับ 0 คน)
+  return /เกิดข้อผิดพลาด[\s\S]{0,400}?Code\s*:\s*40[13]\b/u.test(String(html ?? ''));
 }
 
 async function getText(request, url, runtime = {}) {

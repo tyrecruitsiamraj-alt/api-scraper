@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useVisiblePolling } from '@/lib/use-visible-polling';
 import type { FacebookQuotaSummary } from '@/lib/repo';
 import { setFacebookDailyCapAction } from '@/lib/actions';
 import { cn } from '@/lib/utils';
@@ -23,25 +24,16 @@ function backDate(iso: string) {
 export function FacebookQuotaPanel({ initialFb }: { initialFb: FacebookQuotaSummary | null }) {
   const [fb, setFb] = useState(initialFb);
 
-  useEffect(() => {
-    let active = true;
-    const tick = async () => {
-      try {
-        const res = await fetch('/api/provider-limits', { cache: 'no-store' });
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as { fb: FacebookQuotaSummary | null };
-        setFb(data.fb);
-      } catch {
-        /* ignore */
-      }
-    };
-    tick();
-    const iv = setInterval(tick, 4000);
-    return () => {
-      active = false;
-      clearInterval(iv);
-    };
-  }, []);
+  useVisiblePolling(async () => {
+    try {
+      const res = await fetch('/api/provider-limits', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { fb: FacebookQuotaSummary | null };
+      setFb(data.fb);
+    } catch {
+      /* ignore */
+    }
+  });
 
   if (!fb) return <p className="text-sm text-muted-foreground">ยังไม่มีบัญชี Facebook</p>;
 

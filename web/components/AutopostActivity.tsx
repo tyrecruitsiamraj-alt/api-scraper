@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useVisiblePolling } from '@/lib/use-visible-polling';
 import { AlertTriangleIcon } from 'lucide-react';
 import type { AutopostActivity as Activity } from '@/lib/repo';
 import { cn } from '@/lib/utils';
@@ -58,25 +59,16 @@ function fmt(s: string) {
 export function AutopostActivity({ initial }: { initial: Activity | null }) {
   const [a, setA] = useState(initial);
 
-  useEffect(() => {
-    let active = true;
-    const tick = async () => {
-      try {
-        const res = await fetch('/api/autopost-activity', { cache: 'no-store' });
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as { activity: Activity | null };
-        setA(data.activity);
-      } catch {
-        /* ignore */
-      }
-    };
-    tick();
-    const iv = setInterval(tick, 4000);
-    return () => {
-      active = false;
-      clearInterval(iv);
-    };
-  }, []);
+  useVisiblePolling(async () => {
+    try {
+      const res = await fetch('/api/autopost-activity', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { activity: Activity | null };
+      setA(data.activity);
+    } catch {
+      /* ignore */
+    }
+  });
 
   if (!a) return null;
 
@@ -90,7 +82,7 @@ export function AutopostActivity({ initial }: { initial: Activity | null }) {
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">สถานะการโพสต์</h2>
-        <span className="text-xs text-muted-foreground">อัปเดตทุก 4 วินาที</span>
+        <span className="text-xs text-muted-foreground">อัปเดตทุก 15 วินาที</span>
         {a.running > 0 ? (
           <Badge variant="secondary">
             <Spinner data-icon="inline-start" />

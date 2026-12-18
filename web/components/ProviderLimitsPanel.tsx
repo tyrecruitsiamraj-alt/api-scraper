@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useVisiblePolling } from '@/lib/use-visible-polling';
 import type { AccountLimitRow } from '@/lib/repo';
 import { setAccountCapAction } from '@/lib/actions';
 import { cn } from '@/lib/utils';
@@ -23,25 +24,16 @@ const PLATFORM: Record<string, string> = {
 export function ProviderLimitsPanel({ initialAccounts }: { initialAccounts: AccountLimitRow[] }) {
   const [accounts, setAccounts] = useState(initialAccounts);
 
-  useEffect(() => {
-    let active = true;
-    const tick = async () => {
-      try {
-        const res = await fetch('/api/provider-limits', { cache: 'no-store' });
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as { accounts: AccountLimitRow[] };
-        setAccounts(data.accounts);
-      } catch {
-        /* ignore */
-      }
-    };
-    tick();
-    const iv = setInterval(tick, 4000);
-    return () => {
-      active = false;
-      clearInterval(iv);
-    };
-  }, []);
+  useVisiblePolling(async () => {
+    try {
+      const res = await fetch('/api/provider-limits', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { accounts: AccountLimitRow[] };
+      setAccounts(data.accounts);
+    } catch {
+      /* ignore */
+    }
+  });
 
   if (accounts.length === 0) {
     return <p className="text-sm text-muted-foreground">ยังไม่มีบัญชีค้นหาผู้สมัคร</p>;

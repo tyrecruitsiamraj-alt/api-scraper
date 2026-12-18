@@ -7,7 +7,7 @@ const { classifyPostFailure } = require('./failure-learning');
 const {
   FB_LIMIT_LOG_PREFIX, STRIKE_WINDOW_DAYS, MAX_PAUSE_HOURS, LIMIT_WARMUP_DAYS, RETIRE_AT_STRIKES, RETIRED_REASON_PREFIX, RETIRED_UNTIL,
   facebookLimitPauseHours, facebookLimitReason, facebookLimitRetireLog, retiredReason, isRetiredReason, inLimitWarmupWindow,
-  strikesSinceReturnSql, returnToPostingStatements,
+  strikesSinceReturnSql, returnToPostingStatements, retireByPersonStatements,
 } = require('./fb-limit-pause');
 const contentStatus = require('./post-content-status');
 const { stopCodeForText, stopReasonLine } = require('./post-stop');
@@ -339,9 +339,23 @@ async function updateUser(id, data) {
   return getUserById(id);
 }
 
-async function deleteUser(id) {
-  const { rowCount } = await query('DELETE FROM users WHERE id = $1', [id]);
-  return rowCount > 0;
+/** ปุ่มลบในคอนโซล = เลิกใช้โพสต์ ไม่ลบแถว (ลบแถวแล้วงานโพสต์หายตาม CASCADE ใบ Jarvis จับคู่โพสต์ไม่ได้) */
+async function deleteUser(id, actor = 'คอนโซล Autopost') {
+  const [upd, log] = retireByPersonStatements('users', 'run_logs', id, actor);
+  const client = await getPool().connect();
+  try {
+    await client.query(`SET search_path TO ${SCHEMA.includes('-') ? `"${SCHEMA}"` : SCHEMA}`);
+    await client.query('BEGIN');
+    const { rowCount } = await client.query(upd.sql, upd.params);
+    if (rowCount) await client.query(log.sql, log.params);
+    await client.query('COMMIT');
+    return rowCount > 0;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 // --- Groups ---

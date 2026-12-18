@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import Link from 'next/link';
-import { deleteConnectorAction, deleteFacebookAccountAction, returnToPostingAction, setAccountProvinceAction, setAccountWorkerAction, setCaptionInCommentAction, toggleConnectorAction } from '@/lib/actions';
+import { deleteConnectorAction, retireFacebookAccountAction, returnToPostingAction, setAccountProvinceAction, setAccountWorkerAction, setCaptionInCommentAction, toggleConnectorAction } from '@/lib/actions';
 import { isRetiredReason } from '../../../../../autopost/server/fb-limit-pause.js';
 import { dailyCapCeiling, isNurtureReason } from '../../../../../autopost/server/post-pacing.js';
 import { knownWorkerNames, listAllConnectors } from '@/lib/repo';
@@ -252,10 +252,12 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                               </form>
                             )}
                             <ConnectorEditButton id={id} platform="facebook" label={c.label} username={c.username ?? ''} skipWarmup={Boolean(c.skip_warmup)} hasPassword={Boolean(c.has_password)} groupIds={c.group_ids} department={c.department} dailyCap={c.daily_cap_setting ?? null} dailyCapMax={dailyCapCeiling()} asPageId={c.as_page_id ?? null} />
-                            <form action={deleteFacebookAccountAction}>
-                              <input type="hidden" name="id" value={id} />
-                              <Button variant="destructive" size="sm" type="submit" aria-label={`ลบ ${c.label}`}>ลบ</Button>
-                            </form>
+                            {!retired && (
+                              <form action={retireFacebookAccountAction}>
+                                <input type="hidden" name="id" value={id} />
+                                <Button variant="outline" size="sm" type="submit" aria-label={`เลิกใช้ ${c.label}`}>เลิกใช้</Button>
+                              </form>
+                            )}
                           </>
                         ) : (
                           <>

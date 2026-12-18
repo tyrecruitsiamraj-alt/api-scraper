@@ -25,7 +25,7 @@ import { evaluateResumeQualification } from '../../src/core/resume-qualification
 import { maskThaiIds } from '../../src/core/thai-id-mask.js';
 import { scrapeQueuePin, selectPreferredScrapeWorker } from '../../src/core/worker-selection.js';
 import { dailyCapCeiling, effectiveDailyCapFor, needsWarmup, nurtureDays, nurtureReason, isNurtureReason, NURTURE_REASON_PREFIX } from '../../autopost/server/post-pacing.js';
-import { fbLimitCountSql, isRetiredReason, returnToPostingStatements } from '../../autopost/server/fb-limit-pause.js';
+import { fbLimitCountSql, isRetiredReason, retireByPersonStatements, returnToPostingStatements } from '../../autopost/server/fb-limit-pause.js';
 import { assertAgeRange, buildScrapeCriteria, hydrateJobSnapshot, jobDescriptionFromJarvis, scrapeRequestProblems } from './scrape-intake.js';
 
 // schema ของ autopost — แยกต่อ project ได้ผ่าน env (ไม่ตั้ง = so_autopost_jobs เดิม)
@@ -953,9 +953,25 @@ export async function updateFacebookAccount(
   }
 }
 
-/** ลบบัญชี Facebook ออกจาก schema Auto-Post ของ project นี้. */
-export async function deleteFacebookAccount(id: string) {
-  await q(`DELETE FROM ${AP}.users WHERE id = $1`, [id]);
+/**
+ * เลิกใช้บัญชี Facebook (ปุ่มหน้าบัญชี) — ไม่ลบแถว (เจ้าของ 18 ธ.ค. 2569)
+ * ลบแถวจริงแล้วงานโพสต์หายตาม CASCADE ใบ Jarvis จับคู่โพสต์ที่ลงไปแล้วไม่ได้ · คืนได้จากปุ่ม "กลับมาใช้โพสต์"
+ */
+export async function retireFacebookAccount(id: string, actor: string | null): Promise<boolean> {
+  const [upd, log] = retireByPersonStatements(`${AP}.users`, `${AP}.run_logs`, id, actor);
+  const client = await pool().connect();
+  try {
+    await client.query('BEGIN');
+    const { rowCount } = await client.query(upd.sql, upd.params);
+    if (rowCount) await client.query(log.sql, log.params);
+    await client.query('COMMIT');
+    return Boolean(rowCount);
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /** บัญชีที่เลิกใช้โพสต์ (โดน Facebook จำกัดครบ 4 ครั้ง) กลับมาใช้โพสต์ — อุ่นเครื่อง 2 วันก่อน นับครั้งใหม่ (fb-limit-pause.js) */

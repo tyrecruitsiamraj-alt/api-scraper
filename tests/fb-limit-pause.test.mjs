@@ -69,6 +69,18 @@ test('กลับมาใช้โพสต์: แก้เฉพาะบั
   assert.match(log.params[1], /a@b\.c/);
 });
 
+test('ปุ่มเลิกใช้บัญชี ไม่ลบแถว: พักถึงปี 2099 ด้วยเหตุเลิกใช้โพสต์ คืนได้ด้วยปุ่มกลับมาใช้โพสต์ (เจ้าของ 18 ธ.ค. 2569)', () => {
+  const { retireByPersonStatements, RETIRED_UNTIL } = require('../autopost/server/fb-limit-pause.js');
+  const [upd, log] = retireByPersonStatements('s.users', 's.run_logs', 'fb_1', 'staff@example.test');
+  assert.doesNotMatch(upd.sql, /DELETE/i);
+  assert.equal(upd.params[1], RETIRED_UNTIL);
+  assert.ok(isRetiredReason(upd.params[2]), 'ปุ่ม "กลับมาใช้โพสต์" คืนได้เฉพาะเหตุที่ขึ้นต้นด้วยเลิกใช้โพสต์');
+  assert.ok(!log.params[1].startsWith(FB_LIMIT_LOG_PREFIX), 'ไม่นับเป็นครั้งที่โดน Facebook จำกัด');
+  assert.match(log.params[1], /staff@example\.test/);
+  const [back] = returnToPostingStatements('s.users', 's.run_logs', 'fb_1', 'x');
+  assert.match(back.sql, new RegExp(`pause_reason LIKE '${RETIRED_REASON_PREFIX}%'`));
+});
+
 test('บัญชีสะอาดก่อน: เรียงตามจำนวนครั้งที่เคยโดนจำกัด น้อยไปมาก (เจ้าของ 16 พ.ย. 2569)', () => {
   const { compareFewestLimits, fbLimitCountSql } = require('../autopost/server/fb-limit-pause.js');
   const list = [

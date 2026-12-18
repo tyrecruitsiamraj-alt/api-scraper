@@ -10,6 +10,7 @@ export function ScrapQueueKick({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     const kick = () => {
+      if (document.hidden) return;
       fetch('/api/run-worker', { method: 'POST' }).catch(() => {});
     };
     const first = setTimeout(kick, 6000);

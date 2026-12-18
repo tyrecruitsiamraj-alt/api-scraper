@@ -5232,12 +5232,25 @@ function renderPostStatusCards(status) {
     });
   });
 }
-setInterval(refreshRunStatusBanner, 4000);
+// ถามสถานะทุก 15 วิ เฉพาะตอนแท็บเปิดอยู่บนจอ (เดิม 4 วิ ไม่หยุดเลย = ~46,000 คำขอ/วัน/แท็บ บน Vercel
+// ระดับเดียวกับที่ทำให้ Vercel ปิดทั้งทีม 6 พ.ย. 2569) · กลับมาที่แท็บ = ถามทันที
+const STATUS_POLL_MS = 15000;
+function whenVisible(fn) {
+  return () => {
+    if (!document.hidden) fn();
+  };
+}
+setInterval(whenVisible(refreshRunStatusBanner), STATUS_POLL_MS);
 refreshRunStatusBanner();
 
 loadCollectTrackedFromStorage();
-setInterval(refreshCollectGlobalUI, 3500);
+setInterval(whenVisible(refreshCollectGlobalUI), STATUS_POLL_MS);
 refreshCollectGlobalUI();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  refreshRunStatusBanner();
+  refreshCollectGlobalUI();
+});
 
 mountVercelSidebarPostHint();
 

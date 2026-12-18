@@ -36,6 +36,11 @@ test('อ่านคำตอบ AI: รับเฉพาะ id ที่ถ�
 // 18 ธ.ค. 2569: JobThai ตอบหน้านี้ (HTTP 200) ทุกคำค้น ระบบนับเป็น 0 คน 249 รอบ
 test('หน้า "เกิดข้อผิดพลาด Code : 401" ของ JobThai = ไม่ให้ค้น ต้องหยุด ไม่ใช่ได้ 0 คน', () => {
   assert.equal(isAccessDeniedPage('<div>เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง<br>Code : 401</div><div>ลักษณะงานที่ต้องการ</div>'), true);
+  // หน้าจริง: ยาว ~234,000 ตัว ข้อความอยู่ราวตัวที่ 85,000 หลังเมนูและสคริปต์
+  const filler = '<script>var x = 1;</script>'.repeat(3500);
+  const realShape = `${filler}<h1 class="errorTitle">เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง</h1> <span class="errorContent">Code : 401</span>${filler}`;
+  assert.ok(realShape.indexOf('เกิดข้อผิดพลาด') > 85000);
+  assert.equal(isAccessDeniedPage(realShape), true);
   assert.equal(isAccessDeniedPage('<div>พบ 25 ใบสมัคร</div><span>43 ปี</span>'), false);
   assert.equal(isAccessDeniedPage('<div>Code : 4011 รหัสสินค้า</div>'), false);
   assert.match(JOBTHAI_ACCESS_DENIED, /JobThai ไม่ให้ค้น/);

@@ -122,6 +122,29 @@ function returnToPostingStatements(usersTable, logsTable, userId, actor) {
 }
 
 /**
+ * คนกด "เลิกใช้" บัญชีจากหน้าจอ (แทนการลบแถว — เจ้าของ 18 ธ.ค. 2569)
+ * ลบแถวจริงแล้วงานโพสต์ (assignments) หายตาม CASCADE ใบ Jarvis จับคู่โพสต์ที่ลงไปแล้วไม่ได้ กู้ไม่ได้
+ * จึงใช้สถานะ "เลิกใช้โพสต์" เดิม (พักถึงปี 2099) ทุกที่ที่กันบัญชีพักอยู่แล้วจึงกันบัญชีนี้ด้วย · คืนได้จากปุ่ม "กลับมาใช้โพสต์"
+ * บันทึกรอบไม่ขึ้นต้นด้วยคำของตัวนับครั้งโดนจำกัด จึงไม่นับเป็นครั้งที่โดน
+ */
+function retireByPersonStatements(usersTable, logsTable, userId, actor) {
+  const who = String(actor || '').trim() || 'ไม่ระบุ';
+  return [
+    {
+      sql: `UPDATE ${usersTable}
+               SET paused_until = $2::timestamptz, pause_reason = $3, updated_at = NOW()
+             WHERE id = $1
+         RETURNING id`,
+      params: [String(userId), RETIRED_UNTIL, `${RETIRED_REASON_PREFIX} — ${who} กดเลิกใช้จากหน้าบัญชี`],
+    },
+    {
+      sql: `INSERT INTO ${logsTable} (id, run_id, user_id, level, message, meta) VALUES (gen_random_uuid()::text, '', $1, 'info', $2, $3::jsonb)`,
+      params: [String(userId), `${RETIRED_REASON_PREFIX} — ${who} กดเลิกใช้บัญชีนี้จากหน้าบัญชี`, JSON.stringify({ kind: 'retire_by_person', by: who })],
+    },
+  ];
+}
+
+/**
  * จำนวนครั้งที่บัญชีนี้เคยโดน Facebook จำกัด (ทั้งหมด ไม่ตัดตอนกลับมาใช้) — ใช้เรียงบัญชีสะอาดก่อน (เจ้าของ 16 พ.ย. 2569)
  * เหตุ: 835 ครั้งที่โพสต์ 28 ต.ค.–16 พ.ย. บัญชีไม่เคยโดนถูกบล็อก 4.8% · เคยโดน 1 ครั้ง 47% · 2 ครั้ง 41%
  * และ 16 พ.ย. บัญชีที่เคยโดน 2–8 ครั้งพักมา 7–11 วันยังโดนตั้งแต่กลุ่มแรก 7 จาก 9 บัญชี (หน้าสถานะบัญชีขึ้น "ไม่มีปัญหา")
@@ -138,6 +161,7 @@ function compareFewestLimits(a, b) {
 
 module.exports = {
   fbLimitCountSql,
+  retireByPersonStatements,
   compareFewestLimits,
   FB_LIMIT_LOG_PREFIX,
   STRIKE_WINDOW_DAYS,
