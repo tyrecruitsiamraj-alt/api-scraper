@@ -12,7 +12,7 @@ function AiStatus({ ai }: { ai: NonNullable<MachineStatusRow['ai']> }) {
     ? 'ใช้ไม่ได้ ไม่มีโมเดลในบริษัท (ไฟล์รออ่าน)'
     : ai.pdf_tool
       ? 'ใช้ได้'
-      : 'อ่านได้แค่รูป เครื่องไม่มีตัวแปลง PDF';
+      : 'อ่านได้แค่รูปกับ PDF ที่มีตัวหนังสือ PDF สแกนยังอ่านไม่ได้';
   const text = !ai.text_model
     ? 'ใช้ไม่ได้ ค้นด้วยชื่อตำแหน่งในใบขอแทน'
     : ai.text_model.startsWith('deepseek:')

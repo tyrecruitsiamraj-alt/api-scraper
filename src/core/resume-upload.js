@@ -12,14 +12,29 @@ import { envInt } from '../config.js';
 import { chatJson, deepseekModel, ollamaBase, withTextModel } from './ai-models.js';
 import { extractAttachment, OCR_LOOP_STATUS } from './ollama.js';
 import { applyThaiNameSplit } from './thai-name.js';
+import { pdfTextJs } from './pdf-text.js';
 import { ResumeReadError, MIN_TEXT_CHARS, docxText } from './resume-files.js';
 
 export { ResumeReadError, MAX_FILE_BYTES, MAX_FILES, MIN_TEXT_CHARS, fileKind, docxText } from './resume-files.js';
 
 const execFileP = promisify(execFile);
 
-/** ข้อความใน PDF ที่มีตัวอักษรจริง (poppler: pdftotext) · ไม่มีเครื่องมือ = '' */
+/**
+ * ข้อความใน PDF ที่มีตัวอักษรจริง · pdf.js ก่อน (ทำงานทุกเครื่อง) · ไม่ได้ค่อยลอง pdftotext · ไม่มีทั้งคู่ = ''
+ */
 async function pdfTextLayer(buffer) {
+  try {
+    const text = await pdfTextJs(buffer);
+    if (text.replace(/\s+/g, '').length >= MIN_TEXT_CHARS) return text;
+  } catch (e) {
+    if (/password/i.test(String(e?.name ?? '') + String(e?.message ?? ''))) throw new ResumeReadError('ไฟล์ PDF ติดรหัสผ่าน เปิดไม่ได้');
+    // อ่านด้วย pdf.js ไม่ได้ ลองตัวในเครื่องต่อ
+  }
+  return pdfToText(buffer);
+}
+
+/** poppler: pdftotext · ไม่มีเครื่องมือ = '' */
+async function pdfToText(buffer) {
   const dir = await mkdtemp(join(tmpdir(), 'resume-'));
   try {
     const path = join(dir, 'in.pdf');
@@ -39,7 +54,7 @@ async function ocrText(buffer, fileType) {
   const r = await extractAttachment(buffer, fileType);
   if (r.status === 'success' && r.text) return r.text;
   if (r.waiting === 'no_ocr_model') throw new ResumeReadError('ตอนนี้เซิร์ฟเวอร์ AI ของบริษัทไม่มีโมเดลอ่านรูป อ่านไฟล์รูปหรือ PDF สแกนไม่ได้');
-  if (r.waiting === 'no_pdf_tool') throw new ResumeReadError('เครื่องที่อ่านไฟล์ยังไม่มีตัวแปลง PDF อ่าน PDF สแกนไม่ได้');
+  if (r.waiting === 'no_pdf_tool') throw new ResumeReadError('ไฟล์นี้เป็น PDF สแกน (ในไฟล์ไม่มีตัวหนังสือ) เครื่องที่อ่านไฟล์ยังแปลง PDF เป็นรูปให้ AI อ่านไม่ได้');
   if (r.status === OCR_LOOP_STATUS) throw new ResumeReadError('AI อ่านรูปนี้ไม่จบ (อ่านวนซ้ำ) ลองส่งเป็น PDF หรือรูปที่ชัดกว่า');
   if (r.waiting) throw new ResumeReadError('ต่อเซิร์ฟเวอร์ AI ของบริษัทไม่ได้ ลองอัปโหลดใหม่อีกครั้ง');
   throw new ResumeReadError('อ่านตัวหนังสือในไฟล์ไม่ได้ ภาพอาจไม่ชัด');
