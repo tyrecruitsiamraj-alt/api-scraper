@@ -1,11 +1,11 @@
 import { ExternalLinkIcon } from 'lucide-react';
 import { listFbPages } from '@/lib/fb-pages';
 import type { FbPage } from '@/lib/fb-pages';
-import { addFbPageAction, renameFbPageAction, setFbPageActiveAction, setFbPageDepartmentAction } from '@/lib/fb-page-actions';
+import { addFbPageAction, renameFbPageAction, setFbPageActiveAction } from '@/lib/fb-page-actions';
 import { groupByBusinessUnit } from '@/lib/business-units';
 import { cn } from '@/lib/utils';
 import { BusinessUnitSection } from '@/components/BusinessUnitSection';
-import { GroupBusinessSelect } from '@/components/GroupBusinessSelect';
+import { FbPageBusinessUnitsDropdown, FbPageBusinessUnitsEditor } from '@/components/FbPageBusinessUnits';
 import { NoticeDialog } from '@/components/NoticeDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -54,25 +54,25 @@ export default async function FbPagesSettingsPage({ searchParams }: { searchPara
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="new-page-department">ธุรกิจ</FieldLabel>
-                  <GroupBusinessSelect id="new-page-department" name="department" defaultValue={null} required />
+                  <FbPageBusinessUnitsDropdown id="new-page-department" />
                 </Field>
                 <Button>เพิ่มเพจ</Button>
               </div>
               <FieldDescription>
-                ลิงก์เพจที่เป็นชื่อตัวอักษรใช้ไม่ได้ ให้ใส่เลขเพจแทน ดูได้ที่หน้าเพจ → เกี่ยวกับ → ความโปร่งใสของเพจ
+                เพจเดียวใช้หลายธุรกิจได้ ติ๊กทุกธุรกิจที่ใช้ · ลิงก์เพจที่เป็นชื่อตัวอักษรใช้ไม่ได้ ให้ใส่เลขเพจแทน ดูได้ที่หน้าเพจ → เกี่ยวกับ → ความโปร่งใสของเพจ
               </FieldDescription>
             </FieldGroup>
           </form>
         </CardContent>
       </Card>
 
-      {groupByBusinessUnit(pages, (p) => p.department).map((bu) => (
+      {groupByBusinessUnit(pages.flatMap((p) => p.departments.map((d) => ({ ...p, department: d }))), (p) => p.department).map((bu) => (
         <BusinessUnitSection key={bu.code ?? 'none'} code={bu.code} detail={bu.detail} count={bu.items.length} unit="เพจ" defaultOpen>
           {bu.items.length === 0 ? (
             <p className="px-4 py-3 text-sm text-muted-foreground">ยังไม่มีเพจของ {bu.code ?? 'ก้อนนี้'}</p>
           ) : (
             <ItemGroup className="gap-2 p-3">
-              {bu.items.map((page: FbPage) => (
+              {bu.items.map((page: FbPage & { department: string }) => (
                 <Item key={page.page_id} variant="outline" size="sm" className={cn(!page.active && 'opacity-60')}>
                   <ItemContent className="min-w-0">
                     <ItemTitle>
@@ -95,16 +95,7 @@ export default async function FbPagesSettingsPage({ searchParams }: { searchPara
                         className="h-8 text-sm"
                       />
                     </form>
-                    <form action={setFbPageDepartmentAction} className="w-36">
-                      <input type="hidden" name="pageId" value={page.page_id} />
-                      <GroupBusinessSelect
-                        name="department"
-                        defaultValue={page.department}
-                        ariaLabel={`ย้ายเพจ ${page.name} ไปธุรกิจอื่น`}
-                        submitOnChange
-                        required
-                      />
-                    </form>
+                    <FbPageBusinessUnitsEditor pageId={page.page_id} pageName={page.name} value={page.departments} />
                     <Button asChild variant="ghost" size="sm">
                       <a href={`https://www.facebook.com/${page.page_id}`} target="_blank" rel="noreferrer">
                         เปิด

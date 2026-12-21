@@ -5,8 +5,8 @@ import { redirect } from 'next/navigation';
 import { getServerSession } from 'next-auth';
 import { authOptions } from './auth';
 import { BUSINESS_UNITS } from './business-units';
-import { addFbPage, renameFbPage, setFbPageActive, setFbPageDepartment } from './fb-pages';
-import { fbPageInput } from '../../src/core/fb-page-id.js';
+import { addFbPage, renameFbPage, setFbPageActive, setFbPageDepartments } from './fb-pages';
+import { fbPageDepartments, fbPageInput } from '../../src/core/fb-page-id.js';
 
 const PATH = '/settings/pages';
 const UNITS = BUSINESS_UNITS.map((u) => u.code as string);
@@ -30,20 +30,20 @@ const pageIdOf = (formData: FormData) => {
 export async function addFbPageAction(formData: FormData) {
   const by = await who();
   const input = fbPageInput(
-    { page: formData.get('page'), name: formData.get('name'), department: formData.get('department') },
+    { page: formData.get('page'), name: formData.get('name'), departments: formData.getAll('department') },
     UNITS,
   );
   if (input.error !== undefined) back(input.error);
-  const { pageId, name, department } = input as { pageId: string; name: string; department: string };
-  const result = await addFbPage({ pageId, name, department, by });
+  const { pageId, name, departments } = input as { pageId: string; name: string; departments: string[] };
+  const result = await addFbPage({ pageId, name, departments, by });
   revalidatePath(PATH);
   if (!result.added) {
     const e = result.existing;
     back(e
-      ? `เลขเพจ ${pageId} มีอยู่แล้ว ชื่อ "${e.name}" (${e.department}${e.active ? '' : ' · เลิกใช้อยู่ กด "ใช้อีกครั้ง" ที่แถวนั้น'})`
+      ? `เลขเพจ ${pageId} มีอยู่แล้ว ชื่อ "${e.name}" (${e.departments.join(', ')}${e.active ? '' : ' · เลิกใช้อยู่ กด "ใช้อีกครั้ง" ที่แถวนั้น'})`
       : `เลขเพจ ${pageId} มีอยู่แล้ว`);
   }
-  back(`เพิ่มเพจ "${name}" (${department}) แล้ว`, true);
+  back(`เพิ่มเพจ "${name}" (${departments.join(', ')}) แล้ว`, true);
 }
 
 export async function renameFbPageAction(formData: FormData) {
@@ -56,12 +56,12 @@ export async function renameFbPageAction(formData: FormData) {
   revalidatePath(PATH);
 }
 
-export async function setFbPageDepartmentAction(formData: FormData) {
+export async function setFbPageDepartmentsAction(formData: FormData) {
   const by = await who();
   const pageId = pageIdOf(formData);
-  const code = String(formData.get('department') ?? '').trim().toUpperCase();
-  if (!UNITS.includes(code)) back('เลือกธุรกิจของเพจก่อน');
-  await setFbPageDepartment(pageId, code, by);
+  const picked = fbPageDepartments(formData.getAll('department'), UNITS);
+  if (picked.error !== undefined) back(picked.error);
+  await setFbPageDepartments(pageId, picked.departments as string[], by);
   revalidatePath(PATH);
 }
 

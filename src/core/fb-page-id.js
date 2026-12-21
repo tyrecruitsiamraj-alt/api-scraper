@@ -13,10 +13,11 @@ export function pageIdFromInput(value) {
 
 /**
  * ค่าจากฟอร์มเพิ่มเพจ (ตั้งค่า → เพจ Facebook · เจ้าของสั่งผ่านห้อง Jarvis 21 ธ.ค. 2569)
- * units = รหัสธุรกิจที่รับ · ธุรกิจต้องให้คนเลือกเอง ไม่ใส่ค่าตั้งต้นให้
- * คืน { pageId, name, department } หรือ { error } เป็นข้อความบอกคน
+ * เพจหนึ่งใช้ได้หลายธุรกิจ (เจ้าของ 21 ธ.ค. 2569: เพจศูนย์รวมงานขับรถ ธุรการ ประชาสัมพันธ์ ใช้กับ LBD และ LBA)
+ * units = รหัสธุรกิจที่รับ เรียงตามลำดับนี้ · ธุรกิจต้องให้คนเลือกเอง ไม่ใส่ค่าตั้งต้นให้
+ * คืน { pageId, name, departments } หรือ { error } เป็นข้อความบอกคน
  */
-export function fbPageInput({ page, name, department }, units) {
+export function fbPageInput({ page, name, departments }, units) {
   const pageId = pageIdFromInput(page);
   if (!pageId) {
     return {
@@ -28,8 +29,18 @@ export function fbPageInput({ page, name, department }, units) {
   const cleanName = String(name ?? '').replace(/\s+/g, ' ').trim();
   if (!cleanName) return { error: 'ใส่ชื่อเพจก่อน' };
   if (cleanName.length > 200) return { error: 'ชื่อเพจยาวเกิน 200 ตัวอักษร' };
-  const code = String(department ?? '').trim().toUpperCase();
-  if (!code) return { error: 'เลือกธุรกิจของเพจก่อน' };
-  if (!units.includes(code)) return { error: `ไม่รู้จักธุรกิจ ${code}` };
-  return { pageId, name: cleanName, department: code };
+  const picked = fbPageDepartments(departments, units);
+  if (picked.error) return { error: picked.error };
+  return { pageId, name: cleanName, departments: picked.departments };
+}
+
+/** ธุรกิจที่ติ๊ก → รายการไม่ซ้ำ เรียงตาม units · ว่าง = ให้เลือกก่อน */
+export function fbPageDepartments(values, units) {
+  const list = (Array.isArray(values) ? values : [values])
+    .map((v) => String(v ?? '').trim().toUpperCase())
+    .filter(Boolean);
+  if (!list.length) return { error: 'เลือกธุรกิจของเพจก่อน อย่างน้อย 1 ธุรกิจ' };
+  const unknown = list.find((c) => !units.includes(c));
+  if (unknown) return { error: `ไม่รู้จักธุรกิจ ${unknown}` };
+  return { departments: units.filter((u) => list.includes(u)) };
 }
