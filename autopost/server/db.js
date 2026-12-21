@@ -1629,6 +1629,61 @@ async function takePostLogsDueRecount(userId, startDate, limit = RECOUNT_PER_USE
   return rows.map((r) => String(r.id));
 }
 
+/**
+ * โพสต์ของบัญชีที่ถูกพัก: บัญชีพักไม่ถูกเปิด Facebook จึงไม่มีใครนับยอดโพสต์ของมัน
+ * (21 ธ.ค. 2569: 306 จาก 376 โพสต์ไม่เคยนับเลย รายงานขึ้น 0 ทั้งที่ยังไม่ได้นับ)
+ * → ให้บัญชีที่ยังใช้ได้ซึ่งเป็นสมาชิกกลุ่มนั้นอยู่ (group_memberships = member) เปิดนับแทน แบบนับอย่างเดียว
+ * รอบนับซ้ำเท่ากับ RECOUNT_DUE_SQL (≤ 14 วันวันละครั้ง · เกินนั้นสัปดาห์ละครั้ง)
+ */
+const ORPHAN_RECOUNT_PER_USER = Math.max(0, Math.min(50, Number(process.env.ORPHAN_RECOUNT_PER_USER ?? 10)));
+const ORPHAN_RECOUNT_DUE_SQL = `
+  pl.post_status = $2
+  AND NULLIF(TRIM(COALESCE(pl.post_link, '')), '') IS NOT NULL
+  AND pl.user_id::text <> $1
+  AND EXISTS (SELECT 1 FROM users o WHERE o.id::text = pl.user_id::text AND o.paused_until > NOW())
+  AND EXISTS (SELECT 1 FROM group_memberships m
+               WHERE m.user_id::text = $1 AND m.fb_group_id = pl.group_id AND m.state = 'member')
+  AND GREATEST(COALESCE(pl.last_collected_at, 'epoch'), COALESCE(pl.recount_queued_at, 'epoch'))
+      < NOW() - CASE WHEN pl.created_at > NOW() - INTERVAL '14 days' THEN INTERVAL '20 hours' ELSE INTERVAL '7 days' END`;
+
+/** โพสต์ของบัญชีที่ถูกพักที่บัญชี helperId นับแทนได้ แล้วจดเวลาเข้าคิว (บัญชีถัดไปไม่หยิบซ้ำ) · ไม่เคยนับ/นับนานสุดก่อน */
+async function takeOrphanPostLogsDueRecount(helperId, limit = ORPHAN_RECOUNT_PER_USER) {
+  const n = Math.max(0, Math.min(50, Number(limit) || 0));
+  const uid = String(helperId || '').trim();
+  if (!n || !uid) return [];
+  await ensurePostLogsEngagementColumns();
+  await ensureRecountColumn();
+  const { rows } = await query(
+    `UPDATE post_logs SET recount_queued_at = NOW()
+      WHERE id IN (
+        SELECT pl.id FROM post_logs pl
+         WHERE ${ORPHAN_RECOUNT_DUE_SQL}
+         ORDER BY GREATEST(COALESCE(pl.last_collected_at, 'epoch'), COALESCE(pl.recount_queued_at, 'epoch')), pl.created_at DESC
+         LIMIT $3)
+      RETURNING id`,
+    [uid, contentStatus.STATUS_POSTED, n],
+  );
+  return rows.map((r) => String(r.id));
+}
+
+/**
+ * แถวโพสต์ของรอบเก็บคอมเมนต์: โพสต์ของบัญชีเอง + โพสต์ของบัญชีอื่นที่ส่งมานับแทน (count_only)
+ * โพสต์ของบัญชีอื่นรับเฉพาะที่เผยแพร่แล้วและมีลิงก์ — นับยอดอย่างเดียว ห้ามคอมเมนต์/ตอบ/เปลี่ยนสถานะแทนเจ้าของ
+ */
+async function getPostLogsForCollectRun(ids, userId) {
+  const idList = (Array.isArray(ids) ? ids : []).map((x) => String(x || '').trim()).filter(Boolean);
+  const uid = String(userId || '').trim();
+  if (!idList.length || !uid) return [];
+  const { rows } = await query(
+    `SELECT * FROM post_logs
+      WHERE id::text = ANY($2::text[])
+        AND (user_id::text = $1
+             OR (post_status = $3 AND NULLIF(TRIM(COALESCE(post_link, '')), '') IS NOT NULL))`,
+    [uid, idList, contentStatus.STATUS_POSTED],
+  );
+  return rows.map((r) => ({ ...r, count_only: String(r.user_id) !== uid }));
+}
+
 /** รายงานโพสต์: JOIN users + assignments (ผู้ทำ) + นับ total + แยกตามวัน/เจ้าของงาน */
 async function getPostReports(opts = {}) {
   const { start_date, end_date, owner, doer, department, limit = 8000 } = opts;
@@ -3415,6 +3470,9 @@ async function enqueueRecentCollectJobs({ start_date, end_date, requested_by = '
       // พ่วงไปกับรอบที่บัญชีนี้มีอยู่แล้ว — บัญชีที่ไม่มีโพสต์ใหม่ (เช่น พักโพสต์) ไม่ถูกเปิด Facebook เพื่อนับยอดอย่างเดียว
       const recount = await takePostLogsDueRecount(uid, start_date).catch(() => []);
       for (const id of recount) if (!ids.includes(id)) ids.push(id);
+      // โพสต์ของบัญชีที่ถูกพักในกลุ่มที่บัญชีนี้เป็นสมาชิก — นับยอดแทน (21 ธ.ค. 2569)
+      const orphans = await takeOrphanPostLogsDueRecount(uid).catch(() => []);
+      for (const id of orphans) if (!ids.includes(id)) ids.push(id);
       const row = await enqueueCollectRunJob({
         user_id: uid,
         post_log_ids: ids,
@@ -3698,6 +3756,9 @@ module.exports = {
   updatePostLogContentStatus,
   getPostLogsDueStatusCheck,
   takePostLogsDueRecount,
+  takeOrphanPostLogsDueRecount,
+  getPostLogsForCollectRun,
+  ORPHAN_RECOUNT_DUE_SQL,
   RECOUNT_DUE_SQL,
   releaseOrphanedJobs,
   getFindLinkHints,

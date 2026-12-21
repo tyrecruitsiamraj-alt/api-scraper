@@ -1812,7 +1812,7 @@ app.post('/api/worker/collect/claim', async (req, res) => {
     if (!job) return res.json({ ok: true, job: null });
     const user_id = String(job.user_id || '').trim();
     const post_log_ids = Array.isArray(job.post_log_ids) ? job.post_log_ids.map(String).filter(Boolean) : [];
-    const rows = await db.getPostLogsByIdsForUser(post_log_ids, user_id);
+    const rows = await db.getPostLogsForCollectRun(post_log_ids, user_id);
     // แถวที่ยังไม่มีลิงก์ส่งไปด้วยถ้ารู้กลุ่ม ให้ worker ไปหาลิงก์ในหน้า "โพสต์ของฉัน" ของกลุ่มนั้น
     const posts = rows
       .filter((r) => (r.post_link && String(r.post_link).trim()) || (r.group_id && String(r.group_id).trim()))
@@ -1831,6 +1831,8 @@ app.post('/api/worker/collect/claim', async (req, res) => {
           ? new Date(r.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
           : '',
         created_at: r.created_at ? new Date(r.created_at).toISOString() : '',
+        // โพสต์ของบัญชีที่ถูกพัก ส่งมาให้นับยอดแทนอย่างเดียว
+        ...(r.count_only ? { count_only: true } : {}),
       }));
     // โพสต์ที่ยังไม่มีลิงก์: แนบข้อความประกาศ + ลิงก์ที่แถวอื่นใช้แล้วในกลุ่มนั้น ให้ worker เลือกโพสต์ให้ถูกตัว
 

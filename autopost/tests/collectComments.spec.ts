@@ -140,6 +140,12 @@ type CollectPlan = {
     own_apply_text?: string;
     /** ใบสั่ง "รูปอย่างเดียว" จาก Jarvis — ไม่มีข้อความให้เทียบตอนหาลิงก์ (8 ธ.ค. 2569) */
     image_only?: boolean;
+    /**
+     * โพสต์ของบัญชีที่ถูกพัก ส่งมาให้บัญชีนี้นับยอดแทน (21 ธ.ค. 2569) — อ่านอย่างเดียว:
+     * ไม่คอมเมนต์ ไม่ตอบ ไม่เม้นดัน ไม่เปลี่ยนสถานะ/ล้างลิงก์ เพราะบัญชีนี้ไม่ใช่เจ้าของโพสต์
+     * (แท็บ "เนื้อหาของคุณ" ของบัญชีนี้ไม่มีโพสต์นั้น · เปิดไม่เห็น = บัญชีนี้มองไม่เห็น ไม่ใช่ถูกลบ)
+     */
+    count_only?: boolean;
     job_id?: string;
     job_title?: string;
     owner?: string;
@@ -387,7 +393,7 @@ test('collectComments', async ({ page }) => {
             user_id: user.id,
             meta: { kind: 'post_not_opened', post_log_id: item.post_log_id, group_id: item.group_id, post_link: item.post_link, landed: active.url().slice(0, 200) },
           });
-          await checkContentStatus(item, ['posted', 'pending', 'declined', 'removed'], `[${idx}/${plan.posts.length}]`);
+          if (!item.count_only) await checkContentStatus(item, ['posted', 'pending', 'declined', 'removed'], `[${idx}/${plan.posts.length}]`);
           noCollectResult.add(item.post_log_id);
           continue;
         }
@@ -409,10 +415,10 @@ test('collectComments', async ({ page }) => {
           });
         }
         if (verdict === 'other') {
-          const cleared = await leadsDb.clearWrongPostLink(item.post_log_id, item.post_link).catch(() => false);
+          const cleared = item.count_only ? false : await leadsDb.clearWrongPostLink(item.post_log_id, item.post_link).catch(() => false);
           await runLog({
             level: 'warn',
-            message: `[${idx}/${plan.posts.length}] ลิงก์โพสต์ที่บันทึกไว้เป็นโพสต์ของงานอื่น — ${cleared ? 'ล้างลิงก์แล้ว รอบหน้าจะหาโพสต์ที่ถูก' : 'ล้างไม่ได้'}`,
+            message: `[${idx}/${plan.posts.length}] ลิงก์โพสต์ที่บันทึกไว้เป็นโพสต์ของงานอื่น — ${item.count_only ? 'นับแทนบัญชีที่พัก ไม่แก้ลิงก์' : cleared ? 'ล้างลิงก์แล้ว รอบหน้าจะหาโพสต์ที่ถูก' : 'ล้างไม่ได้'}`,
             user_id: user.id,
             meta: { kind: 'link_mismatch', post_log_id: item.post_log_id, group_id: item.group_id, wrong_link: item.post_link, cleared },
           });
@@ -426,6 +432,16 @@ test('collectComments', async ({ page }) => {
       // ไม่ว่าผลไหน รอบนี้ไม่บันทึกยอด — หน้าที่เปิดไม่ใช่โพสต์ ตัวเลขที่อ่านได้ไม่ใช่ของโพสต์นี้
       if (!commentCount && !reactions && item.group_id) {
         const bodyText = await active.locator('body').innerText({ timeout: 5000 }).catch(() => '');
+        if (POST_UNAVAILABLE.test(bodyText) && item.count_only) {
+          await runLog({
+            level: 'info',
+            message: `[${idx}/${plan.posts.length}] นับแทนบัญชีที่พัก: บัญชีนี้เปิดโพสต์ไม่เห็น คงยอดเดิม`,
+            user_id: user.id,
+            meta: { kind: 'post_unavailable', post_log_id: item.post_log_id, group_id: item.group_id, post_link: item.post_link, verdict: 'count_only_unseen' },
+          });
+          noCollectResult.add(item.post_log_id);
+          continue;
+        }
         if (POST_UNAVAILABLE.test(bodyText)) {
           const st = await checkContentStatus(item, ['posted', 'removed'], `[${idx}/${plan.posts.length}]`);
           const gid = String(item.group_id || '').trim();
@@ -459,7 +475,7 @@ test('collectComments', async ({ page }) => {
         });
       }
       // โพสต์รูปอย่างเดียวที่ยังไม่ได้คอมเมนต์แคปชัน (ตอนโพสต์ยังรออนุมัติ) — เปิดโพสต์ได้แล้ว คอมเมนต์ให้ตอนนี้ (29 พ.ย. 2569)
-      if (leadsDb) {
+      if (leadsDb && !item.count_only) {
         const caption = await captionComment.pendingCaptionComment(leadsDb, item.post_log_id).catch(() => null);
         if (caption) {
           const r = await commentCaptionOnPost(active, caption, user.poster_name || user.name || String(user.id));
@@ -473,7 +489,7 @@ test('collectComments', async ({ page }) => {
         }
       }
       // เม้นดันโพสต์ที่อนุมัติแล้วของใบที่ Jarvis ยังรับคน วันละครั้ง (เจ้าของ 14 ธ.ค. 2569 · server/post-boost.js)
-      if (leadsDb) {
+      if (leadsDb && !item.count_only) {
         const due = await postBoost.postDueBump(leadsDb, item.post_log_id).catch(() => false);
         if (due) {
           const r = await commentCaptionOnPost(active, postBoost.BUMP_TEXT, user.poster_name || user.name || String(user.id));
@@ -512,7 +528,8 @@ test('collectComments', async ({ page }) => {
           leadTotals.needsHuman += rows.filter((r: { needs_human: boolean; replied_at: unknown; reply_text: unknown }) => r.needs_human && !r.reply_text).length;
           // ตอบเฉพาะคอมเมนต์ที่ยังเห็นบนหน้านี้ (หา aria ของคอมเมนต์จาก key เดียวกัน)
           const ariaByKey = new Map(comments.map((c) => [commentLeads.commentKey(c, item.post_link), c.aria]));
-          for (const row of commentLeads.pendingReplies(rows)) {
+          // นับแทนบัญชีที่พัก = ไม่ตอบในนามบัญชีนี้ (คอมเมนต์ยังเก็บไว้ให้คนตอบ)
+          for (const row of item.count_only ? [] : commentLeads.pendingReplies(rows)) {
             if (repliesLeft <= 0) break;
             const aria = ariaByKey.get(row.comment_key);
             if (!aria) continue;

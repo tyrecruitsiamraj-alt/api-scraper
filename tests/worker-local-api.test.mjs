@@ -18,7 +18,7 @@ function fakeDb(overrides = {}) {
     enqueueDailyPostRunJobs: rec('enqueueDailyPostRunJobs', { created: [{ id: 'a', user_id: 'u1', extra: 1 }], skipped: ['u2'] }),
     releaseOrphanedJobs: rec('releaseOrphanedJobs', ['old']),
     claimNextCollectRunJob: rec('claimNextCollectRunJob', null),
-    getPostLogsByIdsForUser: rec('getPostLogsByIdsForUser', []),
+    getPostLogsForCollectRun: rec('getPostLogsForCollectRun', []),
     getFindLinkHints: rec('getFindLinkHints', { captions: {}, knownLinks: {} }),
     completeCollectRunJob: rec('completeCollectRunJob', { id: 'c1' }),
     failStaleRunningCollectJobs: rec('failStaleRunningCollectJobs', 0),

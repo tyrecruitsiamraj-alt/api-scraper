@@ -129,7 +129,7 @@ function createLocalWorkerApi({ db, workerId, workerName = null, env = process.e
       if (!job) return { ok: true, job: null };
       const userId = String(job.user_id || '').trim();
       const postLogIds = Array.isArray(job.post_log_ids) ? job.post_log_ids.map(String).filter(Boolean) : [];
-      const rows = await db.getPostLogsByIdsForUser(postLogIds, userId);
+      const rows = await db.getPostLogsForCollectRun(postLogIds, userId);
       const posts = rows
         .filter((r) => (r.post_link && String(r.post_link).trim()) || (r.group_id && String(r.group_id).trim()))
         .map((r) => ({
@@ -147,6 +147,8 @@ function createLocalWorkerApi({ db, workerId, workerName = null, env = process.e
             ? new Date(r.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
             : '',
           created_at: r.created_at ? new Date(r.created_at).toISOString() : '',
+          // โพสต์ของบัญชีที่ถูกพัก ส่งมาให้นับยอดแทนอย่างเดียว
+          ...(r.count_only ? { count_only: true } : {}),
         }));
 
       // ใบสั่งจาก Jarvis: แนบลิงก์สมัครของงานไว้ตรวจว่าโพสต์ที่เปิดเป็นของงานนี้จริง (17 พ.ย. 2569)

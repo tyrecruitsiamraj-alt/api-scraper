@@ -43,3 +43,34 @@ test('นับยอดซ้ำ: ≤ 14 วันวันละครั้�
   assert.match(sql, /recount_queued_at/); // โพสต์ที่เปิดไม่ได้ไม่ถูกหยิบซ้ำทุกรอบ
   assert.match(src, /takePostLogsDueRecount\(uid, start_date\)/);
 });
+
+test('โพสต์ของบัญชีที่ถูกพัก: บัญชีที่ยังใช้ได้และเป็นสมาชิกกลุ่มนั้นนับแทน แบบนับอย่างเดียว', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../server/db.js'), 'utf8');
+  const sql = src.match(/const ORPHAN_RECOUNT_DUE_SQL = `([\s\S]*?)`;/)[1];
+  assert.match(sql, /pl\.post_status = \$2/);
+  assert.match(sql, /pl\.user_id::text <> \$1/); // ไม่ใช่โพสต์ของตัวเอง
+  assert.match(sql, /o\.paused_until > NOW\(\)/); // เจ้าของโพสต์ถูกพักอยู่
+  assert.match(sql, /m\.state = 'member'/); // บัญชีที่นับแทนเป็นสมาชิกกลุ่มนั้น
+  assert.match(sql, /INTERVAL '14 days' THEN INTERVAL '20 hours' ELSE INTERVAL '7 days'/);
+  assert.match(sql, /recount_queued_at/);
+  assert.match(src, /takeOrphanPostLogsDueRecount\(uid\)/);
+
+  // รอบเก็บรับโพสต์ของบัญชีอื่นเฉพาะที่เผยแพร่แล้วและมีลิงก์ และติดป้ายนับอย่างเดียว
+  const loader = src.match(/async function getPostLogsForCollectRun[\s\S]*?\n}\n/)[0];
+  assert.match(loader, /user_id::text = \$1\s+OR \(post_status = \$3 AND NULLIF/);
+  assert.match(loader, /count_only: String\(r\.user_id\) !== uid/);
+  for (const f of ['../server/index.js', '../server/worker-local-api.js']) {
+    const claim = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    assert.match(claim, /getPostLogsForCollectRun\(/, f);
+    assert.match(claim, /r\.count_only \? \{ count_only: true \}/, f);
+  }
+
+  // ตัวเปิดโพสต์: โพสต์ที่นับแทน ไม่คอมเมนต์ ไม่ตอบ ไม่เม้นดัน ไม่เปลี่ยนสถานะ ไม่ล้างลิงก์
+  const spec = fs.readFileSync(path.join(__dirname, 'collectComments.spec.ts'), 'utf8');
+  assert.match(spec, /if \(leadsDb && !item\.count_only\) \{\s+const caption = await captionComment/);
+  assert.match(spec, /if \(leadsDb && !item\.count_only\) \{\s+const due = await postBoost/);
+  assert.match(spec, /item\.count_only \? \[\] : commentLeads\.pendingReplies/);
+  assert.match(spec, /item\.count_only \? false : await leadsDb\.clearWrongPostLink/);
+  assert.match(spec, /if \(!item\.count_only\) await checkContentStatus/);
+  assert.match(spec, /POST_UNAVAILABLE\.test\(bodyText\) && item\.count_only\) \{[\s\S]*?continue;/);
+});
