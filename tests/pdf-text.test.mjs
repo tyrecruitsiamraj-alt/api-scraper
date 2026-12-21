@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pdfTextJs } from '../src/core/pdf-text.js';
-import { extractResumeText } from '../src/core/resume-upload.js';
+import { cleanControlChars, extractResumeText } from '../src/core/resume-upload.js';
 
 /** PDF หน้าเดียวที่มีตัวหนังสือ (ข้อมูลสมมติ) · ทำ xref ให้ตรงตำแหน่งจริง */
 function makePdf(lines) {
@@ -50,3 +50,9 @@ test('PDF ที่ไม่มีตัวหนังสือ (สแกน) 
 test('ไฟล์ที่ไม่ใช่ PDF จริง โยนข้อผิดพลาด', async () => {
   await assert.rejects(pdfTextJs(Buffer.from('not a pdf at all')));
 });
+
+test('ตัด 0x00 และอักขระควบคุมออก เก็บขึ้นบรรทัดไว้ (ฐานไม่รับ 0x00 · 21 ธ.ค. 2569)', () => {
+  assert.equal(cleanControlChars('Somchai\u0000 Jaidee\nDriver\u0007\tBangkok\u007F'), 'Somchai Jaidee\nDriver\tBangkok');
+  assert.equal(cleanControlChars(null), '');
+});
+

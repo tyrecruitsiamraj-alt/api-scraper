@@ -12,6 +12,14 @@ export const MAX_FILES = 20;
 /** PDF ที่มีตัวอักษรน้อยกว่านี้ถือว่าเป็นภาพสแกน ต้องให้ AI อ่านรูป */
 export const MIN_TEXT_CHARS = 80;
 
+/**
+ * ตัดอักขระควบคุม (เช่น 0x00) ที่ PDF บางไฟล์มี — Postgres ไม่รับ 0x00 ในช่องข้อความ
+ * ทั้งรอบอ่านล้มกลางทาง ไฟล์ค้าง "กำลังอ่าน" (21 ธ.ค. 2569: 8 รอบล้มเพราะไฟล์เดียว) · เก็บ \n \t ไว้
+ */
+export function cleanControlChars(text) {
+  return String(text ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
 /** ชนิดไฟล์จากนามสกุล/ชนิด MIME · null = ไม่รับ */
 export function fileKind(name, mime = '') {
   const ext = String(name ?? '').toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';

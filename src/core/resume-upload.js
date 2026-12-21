@@ -13,9 +13,9 @@ import { chatJson, deepseekModel, ollamaBase, withTextModel } from './ai-models.
 import { extractAttachment, OCR_LOOP_STATUS } from './ollama.js';
 import { applyThaiNameSplit } from './thai-name.js';
 import { pdfTextJs } from './pdf-text.js';
-import { ResumeReadError, MIN_TEXT_CHARS, docxText } from './resume-files.js';
+import { ResumeReadError, MIN_TEXT_CHARS, cleanControlChars, docxText } from './resume-files.js';
 
-export { ResumeReadError, MAX_FILE_BYTES, MAX_FILES, MIN_TEXT_CHARS, fileKind, docxText } from './resume-files.js';
+export { ResumeReadError, MAX_FILE_BYTES, MAX_FILES, MIN_TEXT_CHARS, cleanControlChars, fileKind, docxText } from './resume-files.js';
 
 const execFileP = promisify(execFile);
 
@@ -62,6 +62,11 @@ async function ocrText(buffer, fileType) {
 
 /** ไฟล์ → ข้อความ · คืน { text, via } */
 export async function extractResumeText(buffer, kind) {
+  const { text, via } = await rawResumeText(buffer, kind);
+  return { text: cleanControlChars(text), via };
+}
+
+async function rawResumeText(buffer, kind) {
   if (kind === 'doc') throw new ResumeReadError('ไฟล์ Word แบบเก่า (.doc) อ่านไม่ได้ เปิดแล้วบันทึกเป็น .docx หรือ PDF ก่อน');
   if (kind === 'docx') return { text: docxText(buffer), via: 'docx' };
   if (kind === 'image') return { text: await ocrText(buffer, 'png'), via: 'ocr' };
