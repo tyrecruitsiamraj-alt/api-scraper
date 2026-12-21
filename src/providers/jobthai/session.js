@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { AUTH_DIR, envString, sleep } from '../../config.js';
 import { dismissOverlays } from '../../core/popup.js';
 import { detectCaptcha } from '../../captcha.js';
+import { isCompanyLoggedIn, SEARCH_PAGE_URL } from './api.js';
 
 const STORAGE_PATH = join(AUTH_DIR, 'jobthai.json');
 const LOGIN_URL = () =>
@@ -12,16 +13,12 @@ const LOGIN_URL = () =>
     'JOBTHAI_LOGIN_URL',
     'https://auth.jobthai.com/companies/login?client_id=NlnJk4E3pLR2TBGu930OQXJAiy9mJ7sWpZ8w8RAq&response_type=code&redirect_uri=https%3A%2F%2Fwww.jobthai.com%2Fcallback&scope=login&l=th&type=company',
   );
-const SEARCH_URL = () => envString('JOBTHAI_RESUME_SEARCH_URL', 'https://www3.jobthai.com/findresume/findresume.php?l=th');
+// หน้าค้นใหม่ (21 ธ.ค. 2569) — หน้าเก่า www3 findresume ตอบ Code 401 ตั้งแต่ 18 ธ.ค. แม้ล็อกอินอยู่
+const SEARCH_URL = () => envString('JOBTHAI_RESUME_SEARCH_URL', SEARCH_PAGE_URL);
 
-/** Logged-in if the resume-search page loads without bouncing to auth/login. */
+/** ล็อกอินอยู่ = www.jobthai.com/user คืนบัญชีบริษัทพร้อม access token (แบบเดียวกับที่หน้าค้นใหม่เช็ก) */
 async function isLoggedIn(context) {
-  const res = await context.request.get(SEARCH_URL(), { maxRedirects: 5 }).catch(() => null);
-  if (!res) return false;
-  if (/auth\.jobthai\.com|\/login/i.test(res.url())) return false;
-  const body = await res.text().catch(() => '');
-  if (/login-form-username|login_company|เข้าสู่ระบบสำหรับบริษัท/i.test(body.slice(0, 8000))) return false;
-  return /findresume|ค้นประวัติ|ออกจากระบบ/i.test(body.slice(0, 20000));
+  return isCompanyLoggedIn(context.request);
 }
 
 async function performLogin(context, { username, password, debug }) {
@@ -49,7 +46,7 @@ async function performLogin(context, { username, password, debug }) {
     await dismissOverlays(page, { debug });
 
     // land on the resume-search page if not already there
-    if (!/findresume/i.test(page.url())) {
+    if (!/search-resume/i.test(page.url())) {
       await page.goto(SEARCH_URL(), { waitUntil: 'domcontentloaded', timeout: 120_000 }).catch(() => {});
       await sleep(1200);
     }

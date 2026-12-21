@@ -603,6 +603,16 @@ export type UnifiedConnectorRow = {
   worker_online: boolean | null;
   /** Facebook: ทดลองโพสต์รูปอย่างเดียว แล้วคอมเมนต์แคปชันใต้โพสต์ (29 พ.ย. 2569) */
   caption_in_comment: boolean | null;
+  /** JobThai: เครดิตดูเบอร์ + วันหมดสมาชิก ที่เครื่องค้นอ่านจากเว็บตอนเริ่มงานล่าสุด (null = ยังไม่เคยอ่าน) */
+  account_status?: AccountStatus | null;
+};
+
+export type AccountStatus = {
+  unlimited?: boolean;
+  remaining?: number | null;
+  max?: number | null;
+  expires_at?: string | null;
+  checked_at?: string | null;
 };
 
 /** คอลัมน์จังหวัดของบัญชี (runtime ALTER เหมือน department) */
@@ -638,6 +648,7 @@ export async function listAllConnectors() {
             NULLIF(to_jsonb(connectors)->>'province', '') AS province,
             NULL::boolean AS needs_verification,
             NULL::boolean AS caption_in_comment,
+            settings->'account_status' AS account_status,
             NULL::boolean AS worker_online
        FROM connectors WHERE ${NOT_DELETED}`,
   );

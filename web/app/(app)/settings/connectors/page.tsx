@@ -66,6 +66,26 @@ function roomLeft(c: UnifiedConnectorRow): number {
   return Math.max(0, c.daily_cap - c.used_today);
 }
 
+/** วันที่ไทยสั้น · ค่าที่อ่านเป็นวันที่ไม่ได้ ขึ้นตามที่เว็บส่งมา (ไม่ให้หน้าพัง) */
+function thaiDate(iso: string, withTime = false): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return new Intl.DateTimeFormat('th-TH', {
+    timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', year: '2-digit',
+    ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+  }).format(d);
+}
+
+/** JobThai: เครดิตดูเบอร์ที่เหลือ + วันหมดสมาชิก ตามที่เครื่องค้นอ่านจากเว็บล่าสุด */
+function creditLine(s: UnifiedConnectorRow['account_status']): string {
+  if (!s?.checked_at) return 'เครดิตดูเบอร์: ยังไม่ได้อ่าน จะอ่านตอนเริ่มงานค้นครั้งถัดไป';
+  const credit = s.unlimited
+    ? 'เครดิตดูเบอร์ไม่จำกัด'
+    : `เครดิตดูเบอร์เหลือ ${(s.remaining ?? 0).toLocaleString('th-TH')} จาก ${(s.max ?? 0).toLocaleString('th-TH')}`;
+  const expiry = s.expires_at ? ` · สมาชิกถึง ${thaiDate(s.expires_at)}` : '';
+  return `${credit}${expiry} · อ่านเมื่อ ${thaiDate(s.checked_at, true)}`;
+}
+
 function provincesOf(c: UnifiedConnectorRow): string[] {
   return String(c.province ?? '').split(/[,،]/).map((v) => v.trim()).filter(Boolean);
 }
@@ -188,6 +208,9 @@ export default async function SettingsConnectorsPage({ searchParams }: { searchP
                           {c.platform === 'facebook' && c.caption_in_comment && ' · โพสต์รูปอย่างเดียว แคปชันอยู่ในคอมเมนต์'}
                           {` · ${c.province || 'ยังไม่ระบุจังหวัด'}`}
                         </ItemDescription>
+                        {c.platform === 'jobthai' && (
+                          <ItemDescription className="line-clamp-1">{creditLine(c.account_status)}</ItemDescription>
+                        )}
                       </ItemContent>
 
                       <div className="hidden min-w-24 flex-col items-end text-right sm:flex">

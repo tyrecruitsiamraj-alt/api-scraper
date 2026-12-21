@@ -24,6 +24,7 @@ import {
   getConnectorCooldownUntil,
   isTaskEnabled,
   saveAsset,
+  saveConnectorAccountStatus,
   saveConnectorSession,
   linkCandidateToTask,
   markCandidateNameHidden,
@@ -278,6 +279,25 @@ export async function runConnector(connector, criteria, runtime, opts = {}) {
     activeContext = sess.context;
     await saveConnectorSession(connector.id, await sess.dumpState());
 
+    // ยอดเครดิตดูเบอร์/วันหมดสมาชิก (JobThai) — จดไว้ให้หน้าบัญชีโชว์ · เครดิตถึงยอดกันไว้ = ไม่เริ่มค้น
+    const saveAccount = (st) => saveConnectorAccountStatus(connector.id, st).catch(() => {});
+    if (provider.accountStatus) {
+      const account = await provider.accountStatus(sess, runtime).catch((e) => {
+        console.warn(`  [${connector.label}] อ่านสถานะบัญชีไม่ได้: ${e.message}`);
+        return null;
+      });
+      if (account) {
+        await saveAccount(account);
+        const stop = provider.accountStopReason?.(account);
+        if (stop) {
+          status = 'failed';
+          error = stop;
+          console.warn(`  [${connector.label}] ${stop}`);
+          return finalize();
+        }
+      }
+    }
+
     // ขอผลค้นให้เลยคนที่ task นี้เคยเก็บแล้ว เพื่อให้ retry วิ่งต่อไปหาคนใหม่
     // โดยไม่เปิด Resume เดิมซ้ำและไม่กิน daily cap โดยเปล่าประโยชน์.
     const hiddenStopAt = (await connectorRevealedRecently(connector.id).catch(() => false))
@@ -448,7 +468,7 @@ export async function runConnector(connector, criteria, runtime, opts = {}) {
         // เปิดเผยข้อมูลติดต่อสำหรับคนที่ผ่านหรือต้องตรวจเพิ่ม — คนที่ reject ไม่เสียโควตา.
         // ไม่มีชื่อ นามสกุล = ไม่เข้าใบงานอยู่แล้ว (taskEntryGaps) ไม่ต้องเสียโควต้าเปิดเบอร์ (เจ้าของ 25 พ.ย. 2569)
         if (['qualified', 'needs_review'].includes(qualification.status) && provider.enrichContacts && hasFullName(parsed)) {
-          await provider.enrichContacts(sess.request, id, parsed, runtime);
+          await provider.enrichContacts(sess.request, id, parsed, { ...runtime, onJobthaiCredit: saveAccount });
           const hidden = parsed.contact_hidden === true;
           if (provider.finalizeCandidateRecord) parsed = provider.finalizeCandidateRecord(parsed);
           if (hidden) {
@@ -557,6 +577,13 @@ export async function runConnector(connector, criteria, runtime, opts = {}) {
         console.log(`  [${saved}/${target}] ${parsed.name || '(no name)'} ${finalQualification.status} ${taskLink.isNewForTask ? (isNew ? 'NEW' : 'matched') : 'duplicate'} | ☎ ${parsed.phone || '-'} 📎 ${att}/${parsed.attachments?.length || 0}`);
         })(), CANDIDATE_TIMEOUT_MS, `resume_${id}`);
       } catch (e) {
+        // เครดิตดูเบอร์ถึงยอดกันไว้ระหว่างรอบ — หยุดทั้งรอบ ไม่พักบัญชี
+        if (e.stopRun) {
+          status = 'failed';
+          error = e.message;
+          console.warn(`  [${connector.label}] ${e.message}`);
+          break;
+        }
         if (e.fatal) {
           status = 'cooldown';
           error = e.message;

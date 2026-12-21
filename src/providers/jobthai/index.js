@@ -1,6 +1,17 @@
 import { getJobthaiSession } from './session.js';
-import { fetchResumeHtml, resumeDetailUrl, revealContact, searchResumeIds } from './client.js';
-import { externalId, parseResumeHtml as parseJobthaiResumeHtml } from './parser.js';
+import { revealContact } from './client.js';
+import { parseResumeHtml as parseJobthaiResumeHtml } from './parser.js';
+import {
+  creditStopReason,
+  enrichContacts as enrichContactsApi,
+  externalId,
+  fetchCreditStatus,
+  fetchResumeHtml,
+  isApiPayload,
+  parseResumeJson,
+  resumeDetailUrl,
+  searchResumeIds,
+} from './api.js';
 import { finalizeCandidateRecord } from '../jobbkk/parser.js';
 import { isResumeBodyComplete } from '../../core/resume-completeness.js';
 import { collectAssetsForDb } from './assets.js';
@@ -39,11 +50,17 @@ export const jobthaiProvider = {
   label: 'JobThai',
 
   getSession: getJobthaiSession,
+  // 21 ธ.ค. 2569: ค้น/อ่านประวัติผ่านหน้าค้นใหม่ (api.js) — หน้าเก่า www3 ตอบ Code 401 ตั้งแต่ 18 ธ.ค.
   searchResumeIds,
   fetchResumeHtml,
   resumeDetailUrl,
+  /** ยอดเครดิตดูเบอร์ + วันหมดสมาชิก (ตัวรันเก็บไว้โชว์บนหน้าบัญชี) */
+  accountStatus: (sess, runtime) => fetchCreditStatus(sess?.request ?? sess, runtime),
+  /** เครดิตถึงยอดกันไว้/บัญชีใช้เครดิตไม่ได้ = ไม่เริ่มค้น (ค้นไปก็เปิดเบอร์ไม่ได้) */
+  accountStopReason: (status) => creditStopReason(status),
   parseResumeHtml(html, opts) {
-    return jobthaiPhoneFromRevealOnly(finalizeCandidateRecord(parseJobthaiResumeHtml(html, opts)));
+    const record = isApiPayload(html) ? parseResumeJson(html, opts) : parseJobthaiResumeHtml(html, opts);
+    return jobthaiPhoneFromRevealOnly(finalizeCandidateRecord(record));
   },
   // ตัวรันเรียกซ้ำหลังเปิดเบอร์ — ตัวเติมช่องที่ขาดจากข้อความหน้าจะหยิบเบอร์ call center กลับมา ต้องกรองทุกครั้ง
   finalizeCandidateRecord: (record) => jobthaiPhoneFromRevealOnly(finalizeCandidateRecord(record)),
@@ -57,7 +74,8 @@ export const jobthaiProvider = {
    *   ####<phone>####<email>####<line>####<code>####<code>
    * so we make a single request (not three) and split it.
    */
-  async enrichContacts(request, id, record) {
+  async enrichContacts(request, id, record, runtime) {
+    if (record?.source === 'jobthai_api') return enrichContactsApi(request, id, record, runtime);
     // เรซูเม่ที่บัญชีนี้ปลดล็อกแล้ว เบอร์อยู่ในหน้าแล้ว (parser อ่านมา) — ไม่กดเปิดซ้ำ: JobThai ตอบ Error และเสียรอบเปล่า
     if (isThaiMobile(String(record.phone || '').replace(/\D/g, ''))) {
       if (record.name) record.parse_status = 'success';

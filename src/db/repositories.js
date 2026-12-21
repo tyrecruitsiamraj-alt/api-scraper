@@ -47,6 +47,18 @@ export async function getConnectorCooldownUntil(id) {
   return rows[0]?.cooldown_until ? new Date(rows[0].cooldown_until) : null;
 }
 
+/**
+ * สถานะบัญชีที่อ่านจากเว็บ (JobThai: เครดิตดูเบอร์ที่เหลือ + วันหมดสมาชิก) เก็บใน settings.account_status
+ * หน้าบัญชีอ่านไปโชว์ ไม่ต้องให้คนจำ/เข้าไปดูเองที่เว็บ (บัญชี JobThai หมดอายุ 23 ต.ค. 2569 ไม่มีใครรู้ 1 เดือน)
+ */
+export async function saveConnectorAccountStatus(id, status) {
+  await query(
+    `UPDATE connectors SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object('account_status', $2::jsonb)
+      WHERE id = $1`,
+    [id, JSON.stringify(status)],
+  );
+}
+
 export async function setConnectorCooldown(id, until) {
   await query('UPDATE connectors SET cooldown_until = $2, updated_at = now() WHERE id = $1', [id, until]);
 }
