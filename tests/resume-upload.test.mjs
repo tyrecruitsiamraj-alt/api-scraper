@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
-import { makeZip, readZipEntry, crc32 } from '../src/core/zip.js';
+import { createZipWriter, makeZip, readZipEntry, crc32 } from '../src/core/zip.js';
 import { addWorkLinesAiDropped, docxText, extractResumeText, fileKind, missingEssentials, normalizeParsed, workLinesFromText } from '../src/core/resume-upload.js';
 import { diffCandidate, listLines } from '../src/core/resume-fields.js';
 
@@ -14,6 +14,17 @@ test('zip: เขียนแล้วอ่านกลับได้ ชื�
   assert.equal(readZipEntry(zip, 'สมชาย ใจดี.pdf').toString(), '%PDF-1.4 a');
   assert.equal(readZipEntry(zip, 'ไม่มี.txt'), null);
   assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
+});
+
+test('zip: เขียนทีละไฟล์ (ส่งเป็นสาย) ได้ไฟล์เดียวกับเขียนทั้งก้อน', () => {
+  const files = [
+    { name: '01_สมชาย_ใจดี.pdf', data: Buffer.from('%PDF-1.4 first') },
+    { name: '02_มาลี_สมมติ.pdf', data: Buffer.from('%PDF-1.4 second') },
+  ];
+  const w = createZipWriter();
+  const streamed = Buffer.concat([...files.map((f) => w.add(f.name, f.data)), w.finish()]);
+  assert.deepEqual(streamed, makeZip(files));
+  assert.equal(readZipEntry(streamed, '02_มาลี_สมมติ.pdf').toString(), '%PDF-1.4 second');
 });
 
 /** .docx จริงบีบอัดแบบ deflate — ประกอบ zip เองให้เหมือนไฟล์จาก Word */

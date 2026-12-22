@@ -1,6 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ScrapingNav } from '@/components/ScrapingNav';
+import { PdfDownloadButton } from '@/components/PdfDownloadButton';
+import { listResumeTemplates } from '@/lib/resume-templates';
+import { defaultResumeFields } from '@/lib/resume-template';
 import { getCandidateJobGroup, listCandidateJobMatches } from '@/lib/repo';
 import { reassessCandidateJobAction } from '@/lib/actions';
 import { humanizeJobFamily, operatorJobTitle } from '@/lib/operator-copy';
@@ -66,8 +69,13 @@ export default async function CandidateJobDetailPage(
 ) {
   const searchParams = await props.searchParams;
   const params = await props.params;
-  const [job, rows] = await Promise.all([getCandidateJobGroup(params.taskId), listCandidateJobMatches(params.taskId)]);
+  const [job, rows, allTemplates] = await Promise.all([
+    getCandidateJobGroup(params.taskId),
+    listCandidateJobMatches(params.taskId),
+    listResumeTemplates(),
+  ]);
   if (!job) notFound();
+  const templates = allTemplates.map((t) => ({ id: t.id, name: t.name, isDefault: t.isDefault, fields: defaultResumeFields(t.settings) }));
   const title = operatorJobTitle({ position: job.position, title: job.name, requestNo: job.source_request_no });
   const family = humanizeJobFamily(job.job_family);
   let qualifiedRank = 0;
@@ -92,6 +100,13 @@ export default async function CandidateJobDetailPage(
             <p className="text-sm text-muted-foreground">{family || `${PLATFORM[job.platform] || job.platform} · ${job.connector_label}`} · ผลล่าสุด {fmt(job.latest_matched_at)}</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <PdfDownloadButton
+              href={`/api/candidates/jobs/${job.id}/zip`}
+              label={`โหลด Resume ทั้งหมด ${rows.length} คน (zip)`}
+              templates={templates}
+              disabled={rows.length === 0}
+              variant="outline"
+            />
             <form action={reassessCandidateJobAction}>
               <input type="hidden" name="taskId" value={job.id} />
               <Button type="submit">วิเคราะห์และเรียงใหม่</Button>
