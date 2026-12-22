@@ -16,6 +16,28 @@ export const BUILTIN_TEMPLATE_ID = 'standard';
  * มาตรฐาน = แบบแถบขวาสีแดงหัวข้อภาษาไทยที่ทำให้ดู 12 พ.ย. 2569 (เจ้าของเลือกเป็นแบบมาตรฐาน 16 พ.ย. 2569 แทนแบบสีน้ำเงินเดิม)
  * แถบขวา = ตามรูปที่เจ้าของส่งมา 13 พ.ย. 2569
  */
+/** แบบแถบขวา — ใช้ร่วมกับแบบใช้ภายในที่มีเบอร์ */
+const PROFILE_SETTINGS = {
+  layout: 'profile',
+  font: 'Arimo',
+  accentColor: '#a63d38',
+  textColor: '#333333',
+  logo: '',
+  watermark: 'both',
+  watermarkText: 'SIAMRAJATHANEE',
+  watermarkTile: true,
+  watermarkOpacity: 25,
+  watermarkImage: SO_CIRCLE_DATA_URL,
+  watermarkImageSize: 29,
+  watermarkImageOpacity: 17,
+  headingLang: 'en',
+  // ข้อมูลส่วนตัว (อายุ สัญชาติ ศาสนา จังหวัด) ขึ้นในแถบขวา · เบอร์/LINE/ที่อยู่ยังซ่อน กันลูกค้าติดต่อผู้สมัครเองไม่ผ่านบริษัท (เจ้าของ 19 พ.ย. 2569)
+  showContacts: false,
+  showSources: false,
+  footerText: '',
+  sections: ['intro', 'work', 'education', 'skills', 'personal'],
+};
+
 const BUILTINS: { id: string; name: string; settings: ResumeTemplateSettings }[] = [
   {
     id: BUILTIN_TEMPLATE_ID,
@@ -44,26 +66,13 @@ const BUILTINS: { id: string; name: string; settings: ResumeTemplateSettings }[]
   {
     id: 'profile',
     name: 'แบบแถบขวา',
-    settings: normalizeTemplateSettings({
-      layout: 'profile',
-      font: 'Arimo',
-      accentColor: '#a63d38',
-      textColor: '#333333',
-      logo: '',
-      watermark: 'both',
-      watermarkText: 'SIAMRAJATHANEE',
-      watermarkTile: true,
-      watermarkOpacity: 25,
-      watermarkImage: SO_CIRCLE_DATA_URL,
-      watermarkImageSize: 29,
-      watermarkImageOpacity: 17,
-      headingLang: 'en',
-      // ข้อมูลส่วนตัว (อายุ สัญชาติ ศาสนา จังหวัด) ขึ้นในแถบขวา · เบอร์/LINE/ที่อยู่ยังซ่อน กันลูกค้าติดต่อผู้สมัครเองไม่ผ่านบริษัท (เจ้าของ 19 พ.ย. 2569)
-      showContacts: false,
-      showSources: false,
-      footerText: '',
-      sections: ['intro', 'work', 'education', 'skills', 'personal'],
-    }),
+    settings: normalizeTemplateSettings(PROFILE_SETTINGS),
+  },
+  {
+    // แบบแถบขวาที่โชว์เบอร์/LINE/อีเมล ให้ทีมสรรหาโทรเอง · ส่งลูกค้าใช้แบบที่ซ่อนเบอร์ (เจ้าของ 22 ธ.ค. 2569)
+    id: 'internal',
+    name: 'แบบมีเบอร์ (ใช้ภายใน)',
+    settings: normalizeTemplateSettings({ ...PROFILE_SETTINGS, showContacts: true }),
   },
 ];
 
