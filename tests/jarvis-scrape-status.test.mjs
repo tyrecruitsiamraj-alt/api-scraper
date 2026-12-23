@@ -44,3 +44,16 @@ test('ปิดเฉพาะใบ Scrap ที่ยังทำอยู่ 
     assert.match(sql, /request_type' = 'scraping'/);
   }
 });
+
+// เจ้าของ 23 ธ.ค. 2569: LAO6912013 สั่งซ้ำ รอบนี้ได้คนใหม่ 6 แต่ผ่านเกณฑ์รวมทุกรอบ 26 เป้า 10 → ได้ครบ
+test('สั่งซ้ำ: รอบนี้ได้ไม่ถึงเป้า แต่ยอดรวมทุกรอบถึงเป้า = ได้ครบ', () => {
+  assert.deepEqual(scrapeOutcome({ target: 10, qualified: 6, waiting: 2, qualified_total: 26 }), { status: 'completed', label: 'เสร็จ', notes: 'ได้ครบ: ผ่านเกณฑ์ 26/10 คน' });
+  // รอบนี้ไม่ได้คนใหม่เลย แต่ค้นจริงแล้ว ยอดรวมถึงเป้า = ได้ครบ
+  assert.equal(scrapeOutcome({ target: 10, qualified: 0, qualified_total: 12, searched_since: true }).status, 'completed');
+  // ยอดรวมยังไม่ถึงเป้า = เจอบางส่วน บอกยอดของรอบนี้เหมือนเดิม
+  assert.equal(scrapeOutcome({ target: 10, qualified: 3, qualified_total: 8 }).notes, 'เจอบางส่วน: ผ่านเกณฑ์ 3/10 คน');
+  // รอบที่ไม่ได้ค้นจริง ห้ามเอายอดของรอบก่อนมาขึ้นว่าได้ครบ (ปัญหา LAM 8 ธ.ค. 2569)
+  assert.equal(scrapeOutcome({ target: 20, qualified: 0, qualified_total: 20, searched_since: false }).status, 'rejected');
+  // ตัวปิดใบนับยอดรวมทุกรอบของงานนี้ด้วย
+  assert.match(FINISHED_JARVIS_SCRAPES_SQL, /count\(c\.candidate_id\) FILTER \(WHERE c\.qualification_status = 'qualified'\)::int AS qualified_total/);
+});

@@ -513,22 +513,30 @@ export async function runTask(t, runtime) {
 
   const matchedTotal = t.mode === 'count' ? await countTaskCandidates(t.id, t.roundSince).catch(() => savedTotal) : savedTotal;
   const qualificationStats = await taskCandidateStats(t.id, t.roundSince).catch(() => ({ qualified: matchedTotal, needs_review: 0, rejected: 0, total: matchedTotal }));
-  const complete = t.mode !== 'count' || matchedTotal >= target;
+  // สั่งซ้ำแล้วได้คนใหม่ไม่ถึงเป้า แต่ยอดผ่านเกณฑ์รวมทุกรอบของใบนี้ถึงเป้าแล้ว = ครบ (เจ้าของ 23 ธ.ค. 2569)
+  // ยังค้นหาคนใหม่ตามเป้าของรอบเหมือนเดิม เปลี่ยนแค่สถานะตอนจบ · LAO6912013 รวม 26/10 แต่รอบสั่งซ้ำได้ 6 เลยขึ้นไม่ครบ
+  // นิยามเดียวกับ scrapeOutcome() ที่เขียนผลกลับใบ Jarvis (qualified_total)
+  const allMatched = t.mode === 'count' && t.roundSince && matchedTotal < target
+    ? await countTaskCandidates(t.id, null).catch(() => matchedTotal)
+    : matchedTotal;
+  const complete = t.mode !== 'count' || matchedTotal >= target || allMatched >= target;
   const resultStatus = complete ? 'done' : 'partial';
   const resultNote = complete
     ? null
     : zeroYieldRound
       ? zeroYieldNote(zeroYieldRound)
       : `ยังไม่ครบเป้า: ผ่านเกณฑ์ไม่ซ้ำ ${matchedTotal}/${target} · ต้องตรวจเพิ่ม ${qualificationStats.needs_review} · ไม่ผ่าน ${qualificationStats.rejected} — ระบบค้นครบทุกตำแหน่งที่ตรง Job Family ในรอบนี้แล้ว`;
+  // ครบด้วยยอดรวม: แถบความคืบหน้าโชว์ยอดรวม ไม่ใช่ "6/10" คู่กับคำว่าเสร็จ
+  const shownGot = complete && matchedTotal < target ? allMatched : matchedTotal;
   await setTaskPhase(t.id, resultStatus, target);
-  await bumpTaskProgress(t.id, matchedTotal);
+  await bumpTaskProgress(t.id, shownGot);
   await finishTask(t.id, {
     status: resultStatus,
     phase: resultStatus,
     runId: r.runId,
     error: resultNote,
   });
-  console.log(`  ${t.name}: ${resultStatus} | ผ่าน ${matchedTotal}/${target} · ตรวจเพิ่ม ${qualificationStats.needs_review} · ไม่ผ่าน ${qualificationStats.rejected} across ${runIds.length} run(s) | ocr ${pending.length} | enriched ${filled}`);
+  console.log(`  ${t.name}: ${resultStatus} | ผ่าน ${matchedTotal}/${target}${shownGot !== matchedTotal ? ` (รวมทุกรอบ ${shownGot})` : ''} · ตรวจเพิ่ม ${qualificationStats.needs_review} · ไม่ผ่าน ${qualificationStats.rejected} across ${runIds.length} run(s) | ocr ${pending.length} | enriched ${filled}`);
   return {
     status: resultStatus,
     taskId: t.id,

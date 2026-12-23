@@ -197,3 +197,11 @@ test('ตัวค้นส่งสถานะเครื่องระห�
   const lease = src.slice(src.indexOf('async function runWithLease'), src.indexOf('async function retryOrFail'));
   assert.match(lease, /setInterval\([\s\S]*renewLease\(job\.id\)[\s\S]*void heartbeat\(\)/);
 });
+
+// เจ้าของ 23 ธ.ค. 2569: สั่งซ้ำ ยังค้นหาคนใหม่ตามเป้าของรอบ แต่ตอนจบ ยอดรวมทุกรอบถึงเป้า = done
+test('runTask: ค้นด้วยยอดของรอบ ตัดสินจบด้วยยอดรอบหรือยอดรวม', () => {
+  const worker = fs.readFileSync(new URL('../src/tasks-worker.js', import.meta.url), 'utf8');
+  assert.match(worker, /let alreadyMatched = t\.mode === 'count' \? await countTaskCandidates\(t\.id, t\.roundSince\)/);
+  assert.match(worker, /await countTaskCandidates\(t\.id, null\)/);
+  assert.match(worker, /const complete = t\.mode !== 'count' \|\| matchedTotal >= target \|\| allMatched >= target;/);
+});

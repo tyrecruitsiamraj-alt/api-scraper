@@ -144,3 +144,17 @@ test('ตัวเทียบผลใช้เป้าของใบรอ�
   assert.match(CLOSED_JARVIS_RESULTS_SQL, /GROUP BY [^`]*l\.round_target/);
   assert.ok(FINISHED_JARVIS_SCRAPES_SQL.includes(`COALESCE(${round}, NULLIF(t.target_count, 0)`));
 });
+
+// เจ้าของ 23 ธ.ค. 2569: ตัวเทียบรอบใช้นิยามเดียวกับตัวปิดใบ ไม่งั้นเขียนทับกลับเป็น "เจอบางส่วน"
+test('ตัวเทียบรอบ: ยอดรวมทุกรอบจนจบรอบนี้ถึงเป้า = ได้ครบ และนิ่งเมื่อเขียนแล้ว', async () => {
+  const { refreshedJarvisResult, CLOSED_JARVIS_RESULTS_SQL } = await import('../src/core/jarvis-scrape-status.js');
+  const row = { status: 'completed', notes: 'เจอบางส่วน: ผ่านเกณฑ์ 6/10 คน', target: 10, qualified: 6, waiting: 0, qualified_total: 26, searched_since: true };
+  assert.deepEqual(refreshedJarvisResult(row), { status: 'completed', label: 'เสร็จ', notes: 'ได้ครบ: ผ่านเกณฑ์ 26/10 คน' });
+  assert.equal(refreshedJarvisResult({ ...row, notes: 'ได้ครบ: ผ่านเกณฑ์ 26/10 คน' }), null);
+  // รอบที่ไม่ได้ค้น: คงบอกตามจริงว่าไม่ได้ค้น
+  assert.equal(refreshedJarvisResult({ ...row, qualified: 0, searched_since: false }).status, 'rejected');
+  // ตีกลับเพราะเครื่องมีปัญหาและรอบนี้ไม่ได้คน: คงเหตุเดิมไว้แม้ยอดรวมถึงเป้า
+  assert.equal(refreshedJarvisResult({ status: 'rejected', notes: 'ตีกลับ: เครื่องค้นหาเข้าเว็บหางานไม่ได้', target: 10, qualified_since: 0, qualified_total: 26, searched_since: true }), null);
+  // ยอดรวมนับถึงสิ้นรอบนี้ ไม่เอาคนของรอบถัดไป
+  assert.match(CLOSED_JARVIS_RESULTS_SQL, /c\.qualification_status = 'qualified' AND \(l\.next_at IS NULL OR c\.first_matched_at < l\.next_at\)\)::int AS qualified_total/);
+});

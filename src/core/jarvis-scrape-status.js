@@ -21,7 +21,8 @@ export const ROUND_TARGET_SQL = (snap) => `COALESCE(
 export const FINISHED_JARVIS_SCRAPES_SQL = `SELECT t.source_request_no AS request_no,
          COALESCE(${ROUND_TARGET_SQL("to_jsonb(r)->'job_snapshot'")}, NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= r.created_at)::int AS qualified,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= r.created_at)::int AS waiting
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND c.first_matched_at >= r.created_at)::int AS waiting,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified')::int AS qualified_total
     FROM scrape_tasks t
     JOIN "jarvis_rm".job_posting_requests r
       ON r.request_no = t.source_request_no AND r.status = 'in_progress' AND to_jsonb(r)->>'request_type' = 'scraping'
@@ -42,14 +43,22 @@ export const CLOSE_JARVIS_SCRAPE_SQL = `UPDATE "jarvis_rm".job_posting_requests 
 /**
  * ผลของงานที่ค้นจบ → สถานะ + notes ที่เขียนลงใบ Jarvis
  * ครบเป้า = เสร็จ · ผ่านเกณฑ์บางส่วน = เจอบางส่วน (Jarvis ยังเป็น completed) · ไม่มีใครผ่านเกณฑ์ = ไม่สำเร็จ (สั่งใหม่ได้)
+ * qualified = คนที่เจอในรอบนี้ · qualified_total = ผ่านเกณฑ์รวมทุกรอบของเลขใบนี้จนจบรอบนี้
+ * เจ้าของ 23 ธ.ค. 2569: สั่งซ้ำแล้วรอบนี้ได้ไม่ถึงเป้า แต่ยอดรวมถึงเป้าแล้ว = "ได้ครบ" (LAO6912013 รอบนี้ 6 รวม 26 เป้า 10)
+ * ไม่นับยอดรวมให้รอบที่ไม่ได้ค้นจริง (searched_since = false) — ใบก่อน 8 ธ.ค. ที่ปิดทันทีโดยไม่ค้น ห้ามกลับเป็น "ได้ครบ"
+ * นิยามเดียวกับ runTask() ฝั่งเครื่องค้น (allMatched)
  */
-export function scrapeOutcome({ target, qualified, waiting = 0 }) {
+export function scrapeOutcome({ target, qualified, waiting = 0, qualified_total = null, searched_since = null }) {
   const goal = Math.max(0, Number(target) || 0);
   const got = Math.max(0, Number(qualified) || 0);
+  const total = searched_since === false ? got : Math.max(got, Number(qualified_total) || 0);
   const pending = Math.max(0, Number(waiting) || 0);
   const waitText = pending > 0 ? ` · รอตรวจอีก ${pending} คน` : '';
   if (got > 0 && got >= goal) {
     return { status: 'completed', label: 'เสร็จ', notes: `ได้ครบ: ผ่านเกณฑ์ ${got}${goal ? `/${goal}` : ''} คน` };
+  }
+  if (goal > 0 && total >= goal) {
+    return { status: 'completed', label: 'เสร็จ', notes: `ได้ครบ: ผ่านเกณฑ์ ${total}/${goal} คน` };
   }
   if (got > 0) {
     return { status: 'completed', label: 'เจอบางส่วน', notes: `เจอบางส่วน: ผ่านเกณฑ์ ${got}/${goal} คน${waitText}` };
@@ -200,6 +209,7 @@ export const CLOSED_JARVIS_RESULTS_SQL = `WITH rounds AS (
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND ${IN_ROUND('c.first_matched_at')})::int AS waiting,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND ${IN_ROUND('c.first_matched_at')})::int AS qualified_since,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND ${IN_ROUND('c.first_matched_at')})::int AS waiting_since,
+         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND (l.next_at IS NULL OR c.first_matched_at < l.next_at))::int AS qualified_total,
          EXISTS (SELECT 1 FROM scrape_runs sr WHERE sr.task_id = t.id AND ${IN_ROUND('sr.started_at')}) AS searched_since
     FROM rounds l
     JOIN scrape_tasks t ON t.source_request_no = l.request_no
@@ -225,7 +235,7 @@ export function refreshedJarvisResult(row = {}) {
     // ใบที่ยกเลิกคิว (คนสั่งหยุด หรือบัญชีหมดอายุ) = คนตัดสินแล้วว่าไม่ค้นต่อ คงตีกลับไว้ ไม่เปลี่ยนให้
     if (row.status !== 'rejected' || !notes.startsWith(AUTO_REJECT_PREFIX) || notes.includes('ยกเลิกคิว')) return null;
     if (!(Number(row.qualified_since) > 0)) return null;
-    return scrapeOutcome({ target: row.target, qualified: row.qualified_since, waiting: row.waiting_since });
+    return scrapeOutcome({ target: row.target, qualified: row.qualified_since, waiting: row.waiting_since, qualified_total: row.qualified_total, searched_since: row.searched_since });
   }
   let out = scrapeOutcome(row);
   if (out.status === 'rejected' && row.searched_since === false) out = { ...out, notes: NOT_SEARCHED_NOTE };
