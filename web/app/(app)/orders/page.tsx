@@ -29,9 +29,16 @@ function when(iso: string) {
   }).format(new Date(iso));
 }
 
+/** Scrap ที่สั่งซ้ำ: ยอดรวมทุกรอบเป็นตัวหลัก (ตัวที่ตัดสินว่าครบ) ยอดของรอบนี้อยู่บรรทัดล่าง */
+function hasEarlierRounds(r: OrderLogRow) {
+  return r.type === 'scraping' && r.got_total != null && r.got_total > r.got;
+}
+
 function gotText(r: OrderLogRow) {
   if (r.type === 'content') return r.group_counts ? `${r.got}/${r.group_counts.total} กลุ่ม` : `${r.got} กลุ่ม`;
-  return r.target ? `${r.got}/${r.target} คน` : `${r.got} คน`;
+  const got = hasEarlierRounds(r) ? r.got_total : r.got;
+  const total = hasEarlierRounds(r) ? 'รวม ' : '';
+  return r.target ? `${total}${got}/${r.target} คน` : `${total}${got} คน`;
 }
 
 /** ใบโพสต์: แยกทุกสถานะ โชว์ 0 ด้วย — "ได้" นับเฉพาะกลุ่มที่มีลิงก์ */
@@ -223,6 +230,7 @@ export default async function OrdersPage(props: {
                   <TableCell><OutcomeBadge outcome={r.outcome} /></TableCell>
                   <TableCell className="text-right">
                     <div className="whitespace-nowrap">{gotText(r)}</div>
+                    {hasEarlierRounds(r) && <div className="whitespace-nowrap text-xs text-muted-foreground">รอบนี้ได้ใหม่ {r.got}</div>}
                     {groupBreakdown(r) && <div className="min-w-56 text-xs text-muted-foreground">{groupBreakdown(r)}</div>}
                   </TableCell>
                 </TableRow>

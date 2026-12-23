@@ -2,7 +2,7 @@ import 'server-only';
 import { q } from './db';
 import { OUTCOMES, orderOutcome } from '../../src/core/order-outcome.js';
 import type { OrderOutcomeKey } from '../../src/core/order-outcome.js';
-import { ROUND_TARGET_SQL } from '../../src/core/jarvis-scrape-status.js';
+import { QUALIFIED_THROUGH_ROUND_SQL, ROUND_TARGET_SQL } from '../../src/core/jarvis-scrape-status.js';
 import { countPositions } from '../../src/core/order-positions.js';
 import { countGroupStatuses, linkedCount, orderGroupResults } from '../../src/core/order-groups.js';
 import { stopCodeForText, stopReasonLine } from '../../autopost/server/post-stop.js';
@@ -40,6 +40,8 @@ export type OrderLogRow = {
   got: number;
   /** Scrap: เป้าหมายจำนวนคน */
   target: number | null;
+  /** Scrap: ผ่านเกณฑ์รวมทุกรอบของเลขใบนี้จนจบรอบนี้ (ตัดสิน "ได้ครบ" เมื่อถึงเป้า) · โพสต์: null */
+  got_total: number | null;
   task_id: string | null;
   /** โพสต์: จำนวนกลุ่มแยกสถานะ (ผลรวม = total) · Scrap: null */
   group_counts: ({ total: number } & Record<GroupStatusKey, number>) | null;
@@ -110,7 +112,7 @@ type RawOrder = {
   run_status: string | null; active: boolean; run_error: string | null; group_ids: unknown; task_id: string | null; task_status: string | null;
   run_count: number; stop_code: string | null; stop_reason: string | null; stop_log: string | null;
   run_ids: string[] | null; last_finished: string | null;
-  got: number | null; target: number | null;
+  got: number | null; got_total: number | null; target: number | null;
   queue_status: string | null; queue_ahead: number | null; wait_until: string | Date | null;
 };
 
@@ -156,6 +158,8 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
             (SELECT count(*)::int FROM scrape_task_candidates c
               WHERE c.task_id = t.id AND c.qualification_status = 'qualified'
                 AND c.first_matched_at >= req.created_at AND (req.next_at IS NULL OR c.first_matched_at < req.next_at)) AS got,
+            (SELECT count(*)::int FROM scrape_task_candidates c
+              WHERE c.task_id = t.id AND ${QUALIFIED_THROUGH_ROUND_SQL('req.next_at')}) AS got_total,
             COALESCE(req.round_target, t.progress_target) AS target,
             wq.status AS queue_status, pos.ahead AS queue_ahead,
             CASE WHEN wq.available_at > now() THEN wq.available_at END AS wait_until
@@ -239,6 +243,7 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
       stage,
       got: r.type === 'content' ? linked : Number(r.got ?? 0),
       target: r.type === 'scraping' ? r.target : null,
+      got_total: r.type === 'scraping' && r.got_total != null ? Number(r.got_total) : null,
       task_id: r.task_id,
       group_counts: r.type === 'content' ? countGroupStatuses(groups) : null,
       groups,

@@ -158,3 +158,13 @@ test('ตัวเทียบรอบ: ยอดรวมทุกรอบจ
   // ยอดรวมนับถึงสิ้นรอบนี้ ไม่เอาคนของรอบถัดไป
   assert.match(CLOSED_JARVIS_RESULTS_SQL, /c\.qualification_status = 'qualified' AND \(l\.next_at IS NULL OR c\.first_matched_at < l\.next_at\)\)::int AS qualified_total/);
 });
+
+// เจ้าของ 23 ธ.ค. 2569: หน้าคำสั่งงานโชว์ยอดรวมทุกรอบด้วยนิยามเดียวกับตัวเทียบรอบ (ไม่เขียนซ้ำ)
+test('ยอดรวมทุกรอบมีนิยามเดียว ใช้ทั้งตัวเทียบรอบและหน้าคำสั่งงาน', async () => {
+  const fs = await import('node:fs');
+  const { QUALIFIED_THROUGH_ROUND_SQL, CLOSED_JARVIS_RESULTS_SQL } = await import('../src/core/jarvis-scrape-status.js');
+  assert.ok(CLOSED_JARVIS_RESULTS_SQL.includes(`FILTER (WHERE ${QUALIFIED_THROUGH_ROUND_SQL('l.next_at')})::int AS qualified_total`));
+  const log = fs.readFileSync(new URL('../web/lib/order-log.ts', import.meta.url), 'utf8');
+  assert.ok(log.includes("${QUALIFIED_THROUGH_ROUND_SQL('req.next_at')}) AS got_total"));
+  assert.doesNotMatch(log, /qualification_status = 'qualified' AND \(req\.next_at IS NULL/);
+});

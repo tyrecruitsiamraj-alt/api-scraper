@@ -18,6 +18,12 @@ export const ROUND_TARGET_SQL = (snap) => `COALESCE(
            CASE WHEN (${snap}->>'scrape_target') ~ '^[0-9]+$' AND (${snap}->>'scrape_target')::int > 0 THEN (${snap}->>'scrape_target')::int END,
            CASE WHEN (${snap}->>'qty') ~ '^[0-9]+$' AND (${snap}->>'qty')::int > 0 THEN (${snap}->>'qty')::int END)`;
 
+/**
+ * ผ่านเกณฑ์รวมทุกรอบของเลขใบนี้ จนจบรอบที่ดูอยู่ (คนที่เจอหลังกดสั่งรอบถัดไปไม่นับ) · ${nextAt} = เวลาสั่งรอบถัดไป (null = รอบล่าสุด)
+ * ใช้ตัดสิน "ได้ครบ" ในตัวเทียบรอบ และโชว์ยอดรวมในหน้าคำสั่งงาน — ที่เดียว ห้ามเขียนซ้ำ (เจ้าของ 23 ธ.ค. 2569)
+ */
+export const QUALIFIED_THROUGH_ROUND_SQL = (nextAt) => `c.qualification_status = 'qualified' AND (${nextAt} IS NULL OR c.first_matched_at < ${nextAt})`;
+
 export const FINISHED_JARVIS_SCRAPES_SQL = `SELECT t.source_request_no AS request_no,
          COALESCE(${ROUND_TARGET_SQL("to_jsonb(r)->'job_snapshot'")}, NULLIF(t.target_count, 0), t.progress_target, 0)::int AS target,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND c.first_matched_at >= r.created_at)::int AS qualified,
@@ -209,7 +215,7 @@ export const CLOSED_JARVIS_RESULTS_SQL = `WITH rounds AS (
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND ${IN_ROUND('c.first_matched_at')})::int AS waiting,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND ${IN_ROUND('c.first_matched_at')})::int AS qualified_since,
          count(c.candidate_id) FILTER (WHERE c.qualification_status = 'needs_review' AND ${IN_ROUND('c.first_matched_at')})::int AS waiting_since,
-         count(c.candidate_id) FILTER (WHERE c.qualification_status = 'qualified' AND (l.next_at IS NULL OR c.first_matched_at < l.next_at))::int AS qualified_total,
+         count(c.candidate_id) FILTER (WHERE ${QUALIFIED_THROUGH_ROUND_SQL('l.next_at')})::int AS qualified_total,
          EXISTS (SELECT 1 FROM scrape_runs sr WHERE sr.task_id = t.id AND ${IN_ROUND('sr.started_at')}) AS searched_since
     FROM rounds l
     JOIN scrape_tasks t ON t.source_request_no = l.request_no
