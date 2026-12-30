@@ -90,12 +90,19 @@ export function Topbar() {
           })}
         </nav>
         <Separator />
-        <div className="flex items-center gap-2.5 p-3">
-          <UserAvatar image={user?.image} label={label} initials={initials} />
-          <div className="min-w-0 leading-snug">
-            <div className="truncate text-xs font-medium">SO Recruiter</div>
-            <div className="truncate text-xs text-muted-foreground">{user?.email || label}</div>
+        <div className="flex flex-col gap-2 p-3">
+          <div className="flex items-center gap-2.5">
+            <UserAvatar image={user?.image} label={label} initials={initials} />
+            <div className="min-w-0 leading-snug">
+              <div className="truncate text-xs font-medium">SO Recruiter</div>
+              <div className="truncate text-xs text-muted-foreground">{user?.email || label}</div>
+            </div>
           </div>
+          {/* เจ้าของ 30 ธ.ค. 2569: จอใหญ่ไม่มีปุ่มออกจากระบบ (เดิมมีแค่ในเมนูมือถือ) */}
+          <Button type="button" variant="outline" size="sm" className="justify-start" onClick={() => signOut({ callbackUrl: '/' })}>
+            <LogOutIcon data-icon="inline-start" />
+            ออกจากระบบ
+          </Button>
         </div>
       </aside>
 
