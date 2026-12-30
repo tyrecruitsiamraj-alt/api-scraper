@@ -25,3 +25,7 @@ export function notTriedStatus(stopCode: string | null | undefined): GroupStatus
 export const UNCONFIRMED_GRACE_MS: number;
 export function unconfirmedReason(untilMs: number | null): string;
 export function shortFailReason(message: string | null | undefined): string;
+export function postJobId(requestNo: string | null | undefined): string | null;
+export function postJobIds(orders: { request_no: string | null }[]): string[];
+export function ownedByOrder(order: { request_no: string | null; created_at: string; next_at: string | null; run_ids?: string[] | null }): (r: { job_id: string; run_id: string | null; at: string }) => boolean;
+export function orderStillActive(order: { request_no: string | null; active: boolean; jarvis_status: string; run_status: string | null }): boolean;

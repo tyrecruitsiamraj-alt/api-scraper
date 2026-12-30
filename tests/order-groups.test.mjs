@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { orderGroupResults, countGroupStatuses, linkedCount, shortFailReason } from '../src/core/order-groups.js';
+import { orderGroupResults, countGroupStatuses, linkedCount, shortFailReason, postJobId, postJobIds, ownedByOrder, orderStillActive } from '../src/core/order-groups.js';
+import { readFile } from 'node:fs/promises';
 
 const at = (m) => `2026-11-09T02:${String(m).padStart(2, '0')}:00Z`;
 
@@ -132,9 +133,71 @@ test('กดโพสต์แล้วยังหาโพสต์ไม่�
 test('ตารางรายกลุ่ม: บันทึกที่มีเลขรอบ เป็นของแถวที่รอบนั้นสังกัด · ส่งเวลาจบรอบให้ตัวตัดสินรอยืนยัน', async () => {
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(new URL('../web/lib/order-log.ts', import.meta.url), 'utf8');
-  assert.match(src, /if \(r\.run_id\) return ownRuns\.has\(r\.run_id\);/);
+  // กติกานี้ย้ายไปอยู่ที่ ownedByOrder (ไฟล์แกน) — เช็กพฤติกรรมจริง + ตัวอ่านยังเรียกใช้
+  assert.match(src, /const inWindow = ownedByOrder\(o\);/);
+  const own = ownedByOrder({ request_no: 'OPL6905114', created_at: '2026-12-11T01:50:00Z', next_at: null, run_ids: ['run-b'] });
+  assert.equal(own({ job_id: 'jv-opl6905114', run_id: 'run-a', at: '2026-12-11T01:55:00Z' }), false, 'รอบของแถวก่อน แม้เวลาตกในช่วงของแถวนี้ ก็ไม่ใช่ของแถวนี้');
+  assert.equal(own({ job_id: 'jv-opl6905114', run_id: 'run-b', at: '2026-12-11T01:55:00Z' }), true);
   assert.match(src, /SELECT l\.job_id, l\.run_id, l\.group_id/);
   assert.match(src, /SELECT pl\.job_id, pl\.run_id, pl\.group_id/);
   assert.match(src, /max\(ru\.finished_at\) AS last_finished/);
   assert.match(src, /lastFinished: o\.last_finished/);
+});
+
+// 26 ธ.ค. 2569: ใบจากกล่องลอยใน Jarvis ไม่มีเลขใบขอ (request_no = null) 5 ใบ ทำให้ post-groups ตอบ 500 ทั้งช่วงวันที่
+test('ใบไม่มีเลขใบขอ: ไม่มีรหัสงานโพสต์ และไม่ทำให้ชุดที่มีใบปกติปนอยู่ล้ม', () => {
+  assert.equal(postJobId('LBD6912001'), 'jv-lbd6912001');
+  for (const none of [null, undefined, '', '   ']) assert.equal(postJobId(none), null);
+  assert.deepEqual(
+    postJobIds([{ request_no: null }, { request_no: 'LBD6912001' }, { request_no: 'lbd6912001' }, { request_no: null }, { request_no: 'OPL6912002' }]),
+    ['jv-lbd6912001', 'jv-opl6912002'],
+  );
+  assert.deepEqual(postJobIds([{ request_no: null }]), [], 'ทั้งชุดไม่มีเลขใบขอ = ไม่มีรหัสให้ค้น ไม่ล้ม');
+});
+
+test('ใบไม่มีเลขใบขอปนกับใบปกติ: ใบปกติได้ผลของตัวเองครบ ใบไม่มีเลขใบขอขึ้นว่าไม่ได้เริ่มรอบ ไม่เดาผล', () => {
+  const floating = { id: 'f1', request_no: null, created_at: '2026-12-23T06:26:00Z', next_at: null, run_ids: null, active: false, jarvis_status: 'in_progress', run_status: null };
+  const floating2 = { ...floating, id: 'f2', created_at: '2026-12-24T07:53:00Z', jarvis_status: 'posted' };
+  const normal = { id: 'n1', request_no: 'LBD6912001', created_at: '2026-12-23T06:30:00Z', next_at: null, run_ids: ['run-1'], active: false, jarvis_status: 'posted', run_status: 'completed' };
+  const attempts = [
+    { job_id: 'jv-lbd6912001', run_id: 'run-1', group_id: '100000000000001', level: 'success', message: null, at: '2026-12-23T06:35:00Z', account: 'บัญชีทดสอบ' },
+    // รอบของใบอื่นที่เวลาตกในช่วงเดียวกัน — ไม่ใช่ของใบไหนในชุดนี้
+    { job_id: 'jv-opl6912002', run_id: 'run-9', group_id: '100000000000002', level: 'success', message: null, at: '2026-12-23T06:40:00Z', account: 'บัญชีทดสอบ' },
+    // แถวเก่าที่ไม่มีเลขรอบ ตัดสินด้วยเวลา — ยังเป็นของใบปกติ ไม่หลุดไปใบไม่มีเลขใบขอ
+    { job_id: 'jv-lbd6912001', run_id: null, group_id: '100000000000003', level: 'error', message: 'Facebook ไม่รับโพสต์', at: '2026-12-23T06:45:00Z', account: 'บัญชีทดสอบ' },
+  ];
+  const postLogs = [
+    { job_id: 'jv-lbd6912001', run_id: 'run-1', group_id: '100000000000001', post_link: 'https://facebook.com/groups/100000000000001/posts/1', post_status: 'อนุมัติเเล้ว', at: '2026-12-23T06:35:00Z', account: 'บัญชีทดสอบ' },
+  ];
+  const resultOf = (o, planned) => orderGroupResults({
+    planned,
+    attempts: attempts.filter(ownedByOrder(o)),
+    postLogs: postLogs.filter(ownedByOrder(o)),
+    active: orderStillActive(o),
+    stop: { code: o.run_ids?.length ? 'unknown' : 'no_run', reason: null },
+  });
+
+  const own = resultOf(normal, ['100000000000001', '100000000000003']);
+  assert.deepEqual(own.map((g) => [g.fb_group_id, g.status]), [['100000000000001', 'posted'], ['100000000000003', 'failed']]);
+  assert.equal(own[0].post_link, 'https://facebook.com/groups/100000000000001/posts/1');
+
+  for (const o of [floating, floating2]) {
+    assert.equal(attempts.filter(ownedByOrder(o)).length, 0, 'ไม่มีบันทึกรอบแถวไหนเป็นของใบไม่มีเลขใบขอ');
+    assert.equal(orderStillActive(o), false, 'ระบบนี้ไม่มีรอบให้ใบไม่มีเลขใบขอ จึงไม่ขึ้นรอคิว');
+    const [g] = resultOf(o, ['100000000000001']);
+    assert.deepEqual([g.status, g.error, g.post_link], ['not_tried_unknown', 'ระบบไม่ได้เริ่มรอบโพสต์ให้ใบนี้', null]);
+  }
+  // ใบปกติ: นิยามรอคิวเดิมไม่เปลี่ยน
+  assert.equal(orderStillActive({ ...normal, jarvis_status: 'in_progress', run_status: null }), true);
+  assert.equal(orderStillActive({ ...normal, jarvis_status: 'pending' }), true);
+  assert.equal(orderStillActive(normal), false);
+});
+
+test('ตัวอ่านคำสั่งงาน: ไม่เรียกคำสั่งของข้อความกับเลขใบขอตรง ๆ และใบไม่มีเลขใบขอไม่ถูกนับเป็นชุดเดียวกัน', async () => {
+  const src = await readFile(new URL('../web/lib/order-log.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /request_no\.(toLowerCase|toUpperCase|trim)\(/);
+  assert.match(src, /PARTITION BY COALESCE\(r\.request_no, r\.id::text\)/);
+  assert.match(src, /const jobIds = postJobIds\(orders\);/);
+  assert.match(src, /const inWindow = ownedByOrder\(o\);/);
+  assert.match(src, /active: orderStillActive\(o\),/);
 });

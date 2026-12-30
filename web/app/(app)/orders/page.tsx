@@ -215,7 +215,7 @@ export default async function OrdersPage(props: {
                       href={r.type === 'scraping' ? (r.task_id ? `/scraping/${r.task_id}` : '/scraping') : `/orders/${r.id}`}
                       className="font-mono text-xs underline-offset-4 hover:underline"
                     >
-                      {r.request_no}
+                      {r.request_no ?? 'ไม่มีเลขใบขอ'}
                     </Link>
                   </TableCell>
                   <TableCell className="min-w-40 whitespace-normal">

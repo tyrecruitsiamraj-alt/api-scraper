@@ -4,7 +4,7 @@ import { OUTCOMES, orderOutcome } from '../../src/core/order-outcome.js';
 import type { OrderOutcomeKey } from '../../src/core/order-outcome.js';
 import { QUALIFIED_THROUGH_ROUND_SQL, ROUND_TARGET_SQL } from '../../src/core/jarvis-scrape-status.js';
 import { countPositions } from '../../src/core/order-positions.js';
-import { countGroupStatuses, linkedCount, orderGroupResults } from '../../src/core/order-groups.js';
+import { countGroupStatuses, linkedCount, orderGroupResults, orderStillActive, ownedByOrder, postJobIds } from '../../src/core/order-groups.js';
 import { stopCodeForText, stopReasonLine } from '../../autopost/server/post-stop.js';
 import type { GroupStatusKey, OrderGroupResult } from '../../src/core/order-groups.js';
 
@@ -27,7 +27,8 @@ export const ORDER_TYPES = [
 
 export type OrderLogRow = {
   id: string;
-  request_no: string;
+  /** null = คำสั่งจากกล่องลอยใน Jarvis (ไม่ได้ผูกใบขอ) */
+  request_no: string | null;
   type: 'content' | 'scraping';
   who: string;
   created_at: string;
@@ -107,7 +108,7 @@ export async function getOrder(id: string): Promise<OrderLogRow | null> {
 }
 
 type RawOrder = {
-  id: string; request_no: string; type: 'content' | 'scraping'; who: string; created_at: string; next_at: string | null;
+  id: string; request_no: string | null; type: 'content' | 'scraping'; who: string; created_at: string; next_at: string | null;
   position: string | null; account: string | null; notes: string | null; jarvis_status: string;
   run_status: string | null; active: boolean; run_error: string | null; group_ids: unknown; task_id: string | null; task_status: string | null;
   run_count: number; stop_code: string | null; stop_reason: string | null; stop_log: string | null;
@@ -135,7 +136,8 @@ async function loadOrders(where: string, runsSince: string, params: unknown[], t
               r.job_snapshot->'group_ids' AS group_ids,
               ${ROUND_TARGET_SQL('r.job_snapshot')} AS round_target,
               LEAD(r.created_at) OVER (
-                PARTITION BY r.request_no, COALESCE(NULLIF(to_jsonb(r)->>'request_type', ''), 'content')
+                -- ใบไม่มีเลขใบขอ (กล่องลอย) แต่ละใบเป็นชุดของตัวเอง ไม่ใช่ "ใบถัดไปของเลขเดียวกัน"
+                PARTITION BY COALESCE(r.request_no, r.id::text), COALESCE(NULLIF(to_jsonb(r)->>'request_type', ''), 'content')
                 ORDER BY r.created_at) AS next_at
          FROM "jarvis_rm".job_posting_requests r
      ),
@@ -267,7 +269,8 @@ function orderStop(o: RawOrder): { code: string; reason: string | null } {
 async function loadPostGroups(orders: RawOrder[]): Promise<Map<string, OrderGroupResult[]>> {
   const out = new Map<string, OrderGroupResult[]>();
   if (!orders.length) return out;
-  const jobIds = [...new Set(orders.map((o) => `jv-${o.request_no.toLowerCase()}`))];
+  // ใบไม่มีเลขใบขอ (กล่องลอยใน Jarvis) ไม่มีงานโพสต์ในระบบนี้ ไม่อยู่ในรายการ และไม่มีบันทึกแถวไหนเป็นของมัน
+  const jobIds = postJobIds(orders);
   const from = new Date(Math.min(...orders.map((o) => new Date(o.created_at).getTime())) - 60_000).toISOString();
   const plannedRaw = [...new Set(orders.flatMap((o) => (Array.isArray(o.group_ids) ? o.group_ids.map(String) : [])))];
   const [attempts, logs, groupRows] = await Promise.all([
@@ -308,24 +311,13 @@ async function loadPostGroups(orders: RawOrder[]): Promise<Map<string, OrderGrou
     )) nameOf.set(String(g.fb_group_id), g.name);
   }
   for (const o of orders) {
-    const jobId = `jv-${o.request_no.toLowerCase()}`;
-    const start = new Date(o.created_at).getTime() - 60_000;
-    const end = o.next_at ? new Date(o.next_at).getTime() : Infinity;
-    // บันทึกเป็นของใบนี้เมื่อมาจากรอบของใบนี้ (นิยามเดียวกับตัวซิงก์สถานะใบ Jarvis) — ไม่ใช่แค่เวลาตกในช่วงของใบ
-    // 11 ธ.ค. 2569: รอบของใบก่อน (Tyni Aiit 08:24) วิ่งถึง 09:01 กลุ่มที่มันโพสต์หลัง 08:50 ไปขึ้นในใบ 08:50 ของ Rand Mize
-    const ownRuns = new Set(o.run_ids ?? []);
-    const inWindow = (r: { job_id: string; run_id: string | null; at: string }) => {
-      if (r.job_id !== jobId) return false;
-      if (r.run_id) return ownRuns.has(r.run_id);
-      const t = new Date(r.at).getTime();
-      return t >= start && t < end;
-    };
+    const inWindow = ownedByOrder(o);
     const planned = (Array.isArray(o.group_ids) ? o.group_ids.map(String) : []).map((id) => fbOf.get(id) ?? id);
     out.set(o.id, orderGroupResults({
       planned,
       attempts: attempts.filter(inWindow),
       postLogs: logs.filter(inWindow),
-      active: o.active || o.jarvis_status === 'pending' || (o.jarvis_status === 'in_progress' && !o.run_status),
+      active: orderStillActive(o),
       stop: orderStop(o),
       lastFinished: o.last_finished,
       groupName: (fb) => nameOf.get(fb) ?? fb,
@@ -368,7 +360,8 @@ export type PostGroupRow = {
   /** แถวใบใน Jarvis + เลขกลุ่ม — ไม่ซ้ำกันทั้งตาราง */
   key: string;
   order_id: string;
-  request_no: string;
+  /** null = คำสั่งจากกล่องลอยใน Jarvis (ไม่ได้ผูกใบขอ) */
+  request_no: string | null;
   position: string | null;
   ordered_at: string;
   who: string;

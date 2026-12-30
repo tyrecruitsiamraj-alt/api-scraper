@@ -142,7 +142,7 @@ export default async function OrderGroupsPage(props: {
                   <TableCell className="min-w-48 whitespace-normal">{r.group_name}</TableCell>
                   <TableCell className="min-w-40 whitespace-normal">
                     <Link href={`/orders/${r.order_id}`} className="font-mono text-xs underline-offset-4 hover:underline">
-                      {r.request_no}
+                      {r.request_no ?? 'ไม่มีเลขใบขอ'}
                     </Link>
                     {r.position && <div className="text-xs text-muted-foreground">{r.position}</div>}
                   </TableCell>

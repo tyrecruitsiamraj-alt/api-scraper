@@ -41,7 +41,7 @@ export async function GET(req: Request) {
       { header: head('บัญชี'), cell: (r: PostGroupRow) => ({ value: r.account ?? '' }), width: 22 },
       { header: head('กลุ่ม'), cell: (r: PostGroupRow) => ({ value: r.group_name }), width: 40 },
       { header: head('เลขกลุ่ม Facebook'), cell: (r: PostGroupRow) => ({ value: r.fb_group_id }), width: 20 },
-      { header: head('ใบขอ'), cell: (r: PostGroupRow) => ({ value: r.request_no }), width: 14 },
+      { header: head('ใบขอ'), cell: (r: PostGroupRow) => ({ value: r.request_no ?? 'ไม่มีเลขใบขอ' }), width: 14 },
       { header: head('งาน'), cell: (r: PostGroupRow) => ({ value: r.position ?? '' }), width: 30 },
       { header: head('วันที่สั่ง'), cell: (r: PostGroupRow) => ({ value: when(r.ordered_at) }), width: 20 },
       { header: head('สถานะ'), cell: (r: PostGroupRow) => ({ value: label(r.status) }), width: 24 },

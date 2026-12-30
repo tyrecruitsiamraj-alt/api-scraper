@@ -28,6 +28,53 @@ export const GROUP_STATUSES = [
   { key: 'waiting', label: 'รอคิว' },
 ];
 
+/**
+ * รหัสงานโพสต์ของใบ (jv-<เลขใบขอ>) · ใบไม่มีเลขใบขอ (กล่องลอยใน Jarvis) ไม่มีงานโพสต์ในระบบนี้ = null
+ * 26 ธ.ค. 2569: ใบกล่องลอย 5 ใบ (23–24 ธ.ค.) ทำให้ทั้งช่วงวันที่อ่านไม่ได้ (500) ผลรายกลุ่มใน Jarvis ขึ้น "อ่านผลไม่ได้" 256 งาน
+ */
+export function postJobId(requestNo) {
+  const no = String(requestNo ?? '');
+  // ไม่ตัดช่องว่างออกจากเลข: ต้องได้ค่าเดียวกับ 'jv-' || lower(request_no) ในคำสั่งอ่านฐาน
+  return no.trim() ? `jv-${no.toLowerCase()}` : null;
+}
+
+/** รหัสงานโพสต์ของทุกใบในชุด ไม่ซ้ำ — ใบไม่มีเลขใบขอไม่มีรหัส จึงไม่อยู่ในรายการ */
+export function postJobIds(orders) {
+  return [...new Set(orders.map((o) => postJobId(o.request_no)).filter((id) => id !== null))];
+}
+
+/**
+ * ตัวบอกว่าบันทึกรอบ/โพสต์แถวหนึ่งเป็นของใบนี้ไหม
+ * เป็นของใบเมื่อมาจากรอบของใบนี้ (นิยามเดียวกับตัวซิงก์สถานะใบ Jarvis) ไม่ใช่แค่เวลาตกในช่วงของใบ
+ * 11 ธ.ค. 2569: รอบของใบก่อน (08:24) วิ่งถึง 09:01 กลุ่มที่มันโพสต์หลัง 08:50 ไปขึ้นในใบ 08:50 ของอีกบัญชี
+ * ใบไม่มีเลขใบขอ: ไม่มีงานโพสต์ในระบบนี้ จึงไม่มีบันทึกแถวไหนเป็นของมัน
+ * @param {{ request_no: string|null, created_at: string, next_at: string|null, run_ids?: string[]|null }} order
+ * @returns {(r: { job_id: string, run_id: string|null, at: string }) => boolean}
+ */
+export function ownedByOrder(order) {
+  const jobId = postJobId(order.request_no);
+  if (!jobId) return () => false;
+  const start = new Date(order.created_at).getTime() - 60_000;
+  const end = order.next_at ? new Date(order.next_at).getTime() : Infinity;
+  const ownRuns = new Set(order.run_ids ?? []);
+  return (r) => {
+    if (r.job_id !== jobId) return false;
+    if (r.run_id) return ownRuns.has(r.run_id);
+    const t = new Date(r.at).getTime();
+    return t >= start && t < end;
+  };
+}
+
+/**
+ * ใบนี้ยังมีรอบรอคิว/กำลังทำในระบบนี้ไหม (กลุ่มที่ยังไม่ได้ลองจึงขึ้น "รอคิว")
+ * ใบไม่มีเลขใบขอ: ระบบนี้ไม่มีงานโพสต์ให้ จึงไม่มีรอบที่กำลังจะมา = ไม่รอคิว (ขึ้นว่าไม่ได้เริ่มรอบ ไม่เดาว่ากำลังจะโพสต์)
+ * @param {{ request_no: string|null, active: boolean, jarvis_status: string, run_status: string|null }} order
+ */
+export function orderStillActive(order) {
+  if (!postJobId(order.request_no)) return false;
+  return Boolean(order.active) || order.jarvis_status === 'pending' || (order.jarvis_status === 'in_progress' && !order.run_status);
+}
+
 /** รหัสเหตุที่รอบหยุด → กองของกลุ่มที่ไม่ได้โพสต์ */
 const NOT_TRIED_BY_STOP = { machine: 'not_tried_machine', account: 'not_tried_account' };
 export function notTriedStatus(stopCode) {

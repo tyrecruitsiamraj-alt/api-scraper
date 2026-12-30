@@ -34,7 +34,7 @@ export default async function OrderDetailPage(props: { params: Promise<{ id: str
           คำสั่งงาน
         </Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-mono text-2xl leading-snug font-semibold">{order.request_no}</h1>
+          <h1 className="font-mono text-2xl leading-snug font-semibold">{order.request_no ?? 'ไม่มีเลขใบขอ'}</h1>
           <OutcomeBadge outcome={order.outcome} />
         </div>
         <p className="text-sm text-muted-foreground">

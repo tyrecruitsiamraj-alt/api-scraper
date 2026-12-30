@@ -4071,7 +4071,8 @@ export async function listJarvisPostOrders(opts: { requestNos?: string[]; skipSy
       console.warn(`[jarvis] อัปเดตสถานะใบสั่งโพสต์ไม่สำเร็จ: ${(e as Error).message}`),
     );
   }
-  const onlyNos = opts.requestNos ? [...new Set(opts.requestNos.map((r) => r.trim()).filter(Boolean))] : null;
+  // String(r ?? ''): ใบจากกล่องลอยใน Jarvis ไม่มีเลขใบขอ (null) — ห้ามให้ทั้งรายการล้ม
+  const onlyNos = opts.requestNos ? [...new Set(opts.requestNos.map((r) => String(r ?? '').trim()).filter(Boolean))] : null;
   if (onlyNos && !onlyNos.length) return [];
   let rows: JarvisPostRow[];
   try {
